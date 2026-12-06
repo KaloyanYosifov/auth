@@ -39,8 +39,18 @@ type rejection struct {
 // auth.Handlers.RequireUser, because it reads the user from auth.UserID.
 // The whole batch runs in one transaction. A rejected op does not stop the
 // batch. A server fault rolls back the batch and gives 503, so that the
-// client sends the whole batch again.
+// client sends the whole batch again. It panics for a table without a valid
+// scope, because each batch would fail with 503 and the client would retry it
+// forever.
 func NewUploadHandler(pool *pgxpool.Pool, logger *slog.Logger, reg Registry, cfg HandlerConfig) http.Handler {
+	for name, t := range reg.Tables {
+		if t.Name == "" {
+			t.Name = name
+		}
+		if err := checkScopeConfig(t); err != nil {
+			panic("syncupload: " + err.Error())
+		}
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		userID := auth.UserID(r.Context())
 		if userID == "" {

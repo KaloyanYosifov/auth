@@ -161,6 +161,27 @@ func TestUploadTooLarge(t *testing.T) {
 	wantError(t, env.post(t, "0f0e1c39-6a43-4c39-9d5b-5f4f1f0a2a10", body), http.StatusRequestEntityTooLarge, "too_large")
 }
 
+func TestNewUploadHandlerRejectsBadScope(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	for name, scope := range map[string]syncupload.Scope{
+		"no_scope":        nil,
+		"empty_owner":     syncupload.OwnerScope(""),
+		"custom_no_where": syncupload.CustomScope{},
+	} {
+		t.Run(name, func(t *testing.T) {
+			defer func() {
+				if recover() == nil {
+					t.Fatal("NewUploadHandler did not panic")
+				}
+			}()
+			reg := syncupload.Registry{Tables: map[string]syncupload.Table{
+				"notes": {Columns: []string{"body"}, Scope: scope},
+			}}
+			syncupload.NewUploadHandler(nil, logger, reg, syncupload.HandlerConfig{})
+		})
+	}
+}
+
 func TestUploadUnauthorized(t *testing.T) {
 	env := newUploadEnv(t, nil)
 	body := fmt.Sprintf(`{"schema_version":%d,"ops":[{"op":"DELETE","table":"notes","id":"0f0e1c39-6a43-4c39-9d5b-5f4f1f0a2a11"}]}`, schemaVersion)
