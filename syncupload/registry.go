@@ -62,10 +62,15 @@ type CustomScope struct {
 	// Where returns the SQL condition that limits the upsert, update and
 	// delete to the rows that the user may change. alias is the quoted table
 	// name and userParam is the SQL parameter with the user ID.
+	// Where checks only the stored row. It does not check a PUT that inserts
+	// a new row, or the new values of a PATCH (for example a new list_id).
+	// Use Authorize for those.
 	Where func(alias, userParam string) string
 	// Authorize checks the new values of op before the write, for example
 	// that the user is a member of the new list_id. current is the stored
-	// row, or nil if there is none. A nil result allows the op.
+	// row, or nil if there is none. A nil result allows the op. If Authorize
+	// is nil, any user can insert a row with any scope value, and can move a
+	// row that they may change to any scope value.
 	Authorize func(ctx context.Context, tx pgx.Tx, userID string, op Op, current map[string]any) *Result
 }
 
