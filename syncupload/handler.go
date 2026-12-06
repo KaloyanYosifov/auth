@@ -3,6 +3,7 @@ package syncupload
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -20,7 +21,13 @@ type HandlerConfig struct {
 	// ValidateUpload checks the raw body, for example with a JSON schema. A
 	// failure gives 400 invalid_request. It can be nil.
 	ValidateUpload func(raw []byte) error
+	// MaxBodyBytes limits the size of the body. A larger body gives 413
+	// too_large. Zero means DefaultMaxBodyBytes.
+	MaxBodyBytes int64
 }
+
+// DefaultMaxBodyBytes is the body limit when HandlerConfig.MaxBodyBytes is 0.
+const DefaultMaxBodyBytes = 1 << 20
 
 type rejection struct {
 	Index   int    `json:"index"`
@@ -40,7 +47,11 @@ func NewUploadHandler(pool *pgxpool.Pool, logger *slog.Logger, reg Registry, cfg
 			writeError(w, http.StatusUnauthorized, "unauthorized")
 			return
 		}
-		ops, status, code := decodeUpload(r.Body, reg, cfg)
+		limit := cfg.MaxBodyBytes
+		if limit <= 0 {
+			limit = DefaultMaxBodyBytes
+		}
+		ops, status, code := decodeUpload(http.MaxBytesReader(w, r.Body, limit), reg, cfg)
 		if status != 0 {
 			writeError(w, status, code)
 			return
@@ -95,6 +106,10 @@ func NewUploadHandler(pool *pgxpool.Pool, logger *slog.Logger, reg Registry, cfg
 func decodeUpload(body io.Reader, reg Registry, cfg HandlerConfig) ([]Op, int, string) {
 	raw, err := io.ReadAll(body)
 	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			return nil, http.StatusRequestEntityTooLarge, "too_large"
+		}
 		return nil, http.StatusBadRequest, "invalid_request"
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))

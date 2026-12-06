@@ -155,6 +155,12 @@ func TestUploadMalformed(t *testing.T) {
 	}
 }
 
+func TestUploadTooLarge(t *testing.T) {
+	env := newUploadEnv(t, nil)
+	body := fmt.Sprintf(`{"schema_version":%d,"pad":%q,"ops":[]}`, schemaVersion, strings.Repeat("a", 2<<20))
+	wantError(t, env.post(t, "0f0e1c39-6a43-4c39-9d5b-5f4f1f0a2a10", body), http.StatusRequestEntityTooLarge, "too_large")
+}
+
 func TestUploadUnauthorized(t *testing.T) {
 	env := newUploadEnv(t, nil)
 	body := fmt.Sprintf(`{"schema_version":%d,"ops":[{"op":"DELETE","table":"notes","id":"0f0e1c39-6a43-4c39-9d5b-5f4f1f0a2a11"}]}`, schemaVersion)
