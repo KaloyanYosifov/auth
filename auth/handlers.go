@@ -353,6 +353,10 @@ func (h *Handlers) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.totpDisabled {
+		if err := h.lockout.Reset(ctx, userID); err != nil {
+			writeInternal(w)
+			return
+		}
 		h.startSession(w, r, userID, deviceName(r, req.DeviceName), nil)
 		return
 	}
