@@ -16,6 +16,16 @@ Module path: `github.com/KaloyanYosifov/go-shares`. The repo is private, so set 
 | `users` | Invites with generic meta, and TOTP reset. |
 | `syncupload` | Applies PowerSync upload batches through a registry of tables, scopes, rules and a validator. |
 
+## sharesdb migrations
+
+`sharesdb.Migrate` creates the shared tables. It records its versions in its own goose table, `go_shares_db_version`. Use it only on a database that does not have these tables yet. An app that already created them with its own migrations (for example money-tracker) must not call it, because `CREATE TABLE` fails with "relation already exists". Such an app keeps its own migrations and makes sure that its tables have the same columns.
+
+The first migration runs `CREATE EXTENSION citext`. On a managed PostgreSQL, the database user can need extra privileges for this, or an admin must create the extension first.
+
+## Request body limits
+
+The auth handlers read at most 64 KiB of JSON per request. The sync upload handler reads at most `HandlerConfig.MaxBodyBytes` (default 1 MiB) and answers 413 `too_large` for a larger body.
+
 ## Use a local copy
 
 To test a consumer against a local copy of go-shares, run this in the consumer's Go module folder:

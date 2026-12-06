@@ -22,6 +22,9 @@ const TableName = "go_shares_db_version"
 var migrationFiles embed.FS
 
 // Migrate applies all pending go-shares migrations to the database of pool.
+// Do not call it on a database whose app migrations already created these
+// tables: the CREATE TABLE statements fail. The first migration creates the
+// citext extension, which can need extra privileges on a managed PostgreSQL.
 func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 	conn := stdlib.OpenDBFromPool(pool)
 	defer conn.Close()
