@@ -9,7 +9,8 @@ type Audiences struct {
 }
 
 // Config holds the app-specific names of the auth code. go-shares has no
-// default values, so each app sets all fields.
+// default values, so each app sets all fields. NewHandlers panics when a field
+// is empty.
 type Config struct {
 	// Issuer is the JWT issuer.
 	Issuer    string

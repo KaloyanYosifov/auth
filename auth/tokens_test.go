@@ -221,3 +221,31 @@ func TestTokensUseConfiguredAudiences(t *testing.T) {
 		t.Errorf("aud = %v, want x-api and x-sync", got)
 	}
 }
+
+func TestNewTokensRejectsBadConfig(t *testing.T) {
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		issuer string
+		aud    Audiences
+	}{
+		"no_issuer":   {"", testAudiences},
+		"no_api":      {testIssuer, Audiences{Sync: "s", MFA: "m"}},
+		"no_sync":     {testIssuer, Audiences{API: "a", MFA: "m"}},
+		"no_mfa":      {testIssuer, Audiences{API: "a", Sync: "s"}},
+		"mfa_is_api":  {testIssuer, Audiences{API: "a", Sync: "s", MFA: "a"}},
+		"mfa_is_sync": {testIssuer, Audiences{API: "a", Sync: "s", MFA: "s"}},
+		"api_is_sync": {testIssuer, Audiences{API: "a", Sync: "a", MFA: "m"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			defer func() {
+				if recover() == nil {
+					t.Fatal("NewTokens did not panic")
+				}
+			}()
+			NewTokens(priv, c.issuer, c.aud)
+		})
+	}
+}

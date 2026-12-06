@@ -8,9 +8,17 @@ import (
 	"time"
 )
 
+var testConfig = Config{
+	Issuer:            testIssuer,
+	Audiences:         testAudiences,
+	TOTPIssuer:        "Test",
+	RefreshCookieName: "t_refresh",
+	CSRFValue:         "test",
+}
+
 func TestRequireUser(t *testing.T) {
 	tk := newTestTokens(t)
-	h := NewHandlers(Deps{Tokens: tk, Now: func() time.Time { return testNow }})
+	h := NewHandlers(Deps{Tokens: tk, Config: testConfig, Now: func() time.Time { return testNow }})
 
 	var gotUser string
 	called := false
@@ -87,5 +95,27 @@ func TestUserIDWithoutUser(t *testing.T) {
 	req := httptest.NewRequest("GET", "/", nil)
 	if got := UserID(req.Context()); got != "" {
 		t.Errorf("UserID = %q, want empty", got)
+	}
+}
+
+func TestNewHandlersRejectsEmptyConfig(t *testing.T) {
+	tk := newTestTokens(t)
+	for name, change := range map[string]func(*Config){
+		"no_issuer":       func(c *Config) { c.Issuer = "" },
+		"no_audiences":    func(c *Config) { c.Audiences = Audiences{} },
+		"no_totp_issuer":  func(c *Config) { c.TOTPIssuer = "" },
+		"no_refresh_name": func(c *Config) { c.RefreshCookieName = "" },
+		"no_csrf_value":   func(c *Config) { c.CSRFValue = "" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			defer func() {
+				if recover() == nil {
+					t.Fatal("NewHandlers did not panic")
+				}
+			}()
+			cfg := testConfig
+			change(&cfg)
+			NewHandlers(Deps{Tokens: tk, Config: cfg})
+		})
 	}
 }

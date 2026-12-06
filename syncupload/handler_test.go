@@ -35,8 +35,15 @@ func newUploadEnv(t *testing.T, pool *pgxpool.Pool) *uploadEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tokens := auth.NewTokens(key, "https://test.example.com", auth.Audiences{API: "t-api", Sync: "t-sync", MFA: "t-mfa"})
-	h := auth.NewHandlers(auth.Deps{Pool: pool, Tokens: tokens})
+	cfg := auth.Config{
+		Issuer:            "https://test.example.com",
+		Audiences:         auth.Audiences{API: "t-api", Sync: "t-sync", MFA: "t-mfa"},
+		TOTPIssuer:        "Test",
+		RefreshCookieName: "t_refresh",
+		CSRFValue:         "test",
+	}
+	tokens := auth.NewTokens(key, cfg.Issuer, cfg.Audiences)
+	h := auth.NewHandlers(auth.Deps{Pool: pool, Tokens: tokens, Config: cfg})
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	return &uploadEnv{
 		handler: h.RequireUser(syncupload.NewUploadHandler(pool, logger, testRegistry(),

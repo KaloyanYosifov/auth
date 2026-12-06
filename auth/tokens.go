@@ -27,7 +27,12 @@ type Tokens struct {
 
 // NewTokens makes a Tokens for the key, the issuer and the audiences. The kid
 // is the first 16 characters of the base64url SHA-256 of the public key.
+// It panics for an empty issuer or audience, or when two audiences are equal,
+// because then an MFA token could pass as an access token.
 func NewTokens(key ed25519.PrivateKey, issuer string, aud Audiences) *Tokens {
+	if err := checkTokenConfig(issuer, aud); err != nil {
+		panic("auth: " + err.Error())
+	}
 	pub := key.Public().(ed25519.PublicKey)
 	sum := sha256.Sum256(pub)
 	kid := base64.RawURLEncoding.EncodeToString(sum[:])[:16]
@@ -104,4 +109,17 @@ func (t *Tokens) parse(token, aud string, now time.Time) (string, error) {
 		return "", errors.New("token has no subject")
 	}
 	return claims.Subject, nil
+}
+
+func checkTokenConfig(issuer string, aud Audiences) error {
+	if issuer == "" {
+		return errors.New("empty issuer")
+	}
+	if aud.API == "" || aud.Sync == "" || aud.MFA == "" {
+		return errors.New("empty audience")
+	}
+	if aud.API == aud.Sync || aud.API == aud.MFA || aud.Sync == aud.MFA {
+		return errors.New("audiences are not different")
+	}
+	return nil
 }

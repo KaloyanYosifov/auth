@@ -65,7 +65,16 @@ type Handlers struct {
 	limiter *IPLimiter
 }
 
+// NewHandlers makes the handlers. It panics when a Config field is empty,
+// because an empty CSRFValue turns off the CSRF check and an empty
+// RefreshCookieName drops the refresh cookie.
 func NewHandlers(d Deps) *Handlers {
+	if err := checkTokenConfig(d.Config.Issuer, d.Config.Audiences); err != nil {
+		panic("auth: " + err.Error())
+	}
+	if d.Config.TOTPIssuer == "" || d.Config.RefreshCookieName == "" || d.Config.CSRFValue == "" {
+		panic("auth: empty Config field")
+	}
 	now := d.Now
 	if now == nil {
 		now = time.Now
