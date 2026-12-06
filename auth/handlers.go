@@ -698,8 +698,12 @@ func writeInviteError(w http.ResponseWriter, err error) {
 	}
 }
 
+// maxBodyBytes limits the JSON body of the auth routes. Most of them need no
+// login, and the password goes to Argon2.
+const maxBodyBytes = 64 << 10
+
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {
-	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes)).Decode(v); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_request")
 		return false
 	}

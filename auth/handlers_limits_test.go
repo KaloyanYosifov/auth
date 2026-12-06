@@ -3,6 +3,7 @@ package auth_test
 import (
 	"context"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/KaloyanYosifov/go-shares/auth"
@@ -47,4 +48,11 @@ func TestTOTPDisabledLoginResetsFailures(t *testing.T) {
 	if failed != 0 {
 		t.Fatalf("failed_logins = %d after a successful login, want 0", failed)
 	}
+}
+
+func TestLargeBodyRejected(t *testing.T) {
+	env := newAuthEnv(t, true)
+	big := strings.Repeat("a", 100<<10)
+	rec := env.do("POST", "/api/auth/login", map[string]string{"email": "nobody@example.com", "password": big})
+	wantError(t, rec, http.StatusBadRequest, "invalid_request")
 }
