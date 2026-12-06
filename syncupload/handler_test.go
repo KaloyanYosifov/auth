@@ -155,6 +155,8 @@ func TestUploadMalformed(t *testing.T) {
 		"bad_table":    fmt.Sprintf(`{"schema_version":%d,"ops":[{"op":"DELETE","table":"users","id":"0f0e1c39-6a43-4c39-9d5b-5f4f1f0a2a11"}]}`, schemaVersion),
 		"server_table": fmt.Sprintf(`{"schema_version":%d,"ops":[{"op":"PUT","table":"instruments","id":"0f0e1c39-6a43-4c39-9d5b-5f4f1f0a2a11","data":{}}]}`, schemaVersion),
 		"no_version":   `{"ops":[{"op":"DELETE","table":"notes","id":"0f0e1c39-6a43-4c39-9d5b-5f4f1f0a2a11"}]}`,
+		"bad_id":       fmt.Sprintf(`{"schema_version":%d,"ops":[{"op":"DELETE","table":"notes","id":"not-a-uuid"}]}`, schemaVersion),
+		"braced_id":    fmt.Sprintf(`{"schema_version":%d,"ops":[{"op":"DELETE","table":"notes","id":"{0f0e1c39-6a43-4c39-9d5b-5f4f1f0a2a11}"}]}`, schemaVersion),
 	} {
 		t.Run(name, func(t *testing.T) {
 			wantError(t, env.post(t, user, body), http.StatusBadRequest, "invalid_request")

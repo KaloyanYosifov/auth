@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/KaloyanYosifov/go-shares/auth"
@@ -170,7 +171,7 @@ func decodeUpload(body io.Reader, reg Registry, cfg HandlerConfig) ([]Op, int, s
 		if kind != OpPut && kind != OpPatch && kind != OpDelete {
 			return nil, http.StatusBadRequest, "invalid_request"
 		}
-		if _, ok := reg.Tables[table]; !ok || id == "" {
+		if _, ok := reg.Tables[table]; !ok || !isUUID(id) {
 			return nil, http.StatusBadRequest, "invalid_request"
 		}
 		ops[i] = Op{Op: kind, Table: table, ID: id}
@@ -193,4 +194,14 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 func writeError(w http.ResponseWriter, status int, code string) {
 	writeJSON(w, status, map[string]string{"error": code})
+}
+
+// isUUID reports whether id is a UUID in the 36-character form, so that a
+// bad id gives 400 and not a database error that the client retries.
+func isUUID(id string) bool {
+	if len(id) != 36 {
+		return false
+	}
+	_, err := uuid.Parse(id)
+	return err == nil
 }
