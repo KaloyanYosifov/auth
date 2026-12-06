@@ -1,0 +1,171 @@
+package syncupload
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/KaloyanYosifov/go-shares/auth"
+)
+
+// HandlerConfig configures the upload handler.
+type HandlerConfig struct {
+	// MinSchemaVersion is the oldest schema_version that the server accepts.
+	// An older client gets 426 upgrade_required.
+	MinSchemaVersion int
+	// ValidateUpload checks the raw body, for example with a JSON schema. A
+	// failure gives 400 invalid_request. It can be nil.
+	ValidateUpload func(raw []byte) error
+}
+
+type rejection struct {
+	Index   int    `json:"index"`
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+// NewUploadHandler serves POST /api/sync/upload. Wrap it in
+// auth.Handlers.RequireUser, because it reads the user from auth.UserID.
+// The whole batch runs in one transaction. A rejected op does not stop the
+// batch. A server fault rolls back the batch and gives 503, so that the
+// client sends the whole batch again.
+func NewUploadHandler(pool *pgxpool.Pool, logger *slog.Logger, reg Registry, cfg HandlerConfig) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		userID := auth.UserID(r.Context())
+		if userID == "" {
+			writeError(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		ops, status, code := decodeUpload(r.Body, reg, cfg)
+		if status != 0 {
+			writeError(w, status, code)
+			return
+		}
+
+		ctx := r.Context()
+		tx, err := pool.Begin(ctx)
+		if err != nil {
+			logger.Error("upload: begin", "user_id", userID, "err", err)
+			writeError(w, http.StatusServiceUnavailable, "unavailable")
+			return
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+
+		rejected := []rejection{}
+		var applied, ignored int
+		for i, op := range ops {
+			res, err := ApplyOp(ctx, tx, reg, userID, op)
+			if err != nil {
+				logger.Error("upload: apply", "user_id", userID, "index", i, "err", err)
+				writeError(w, http.StatusServiceUnavailable, "unavailable")
+				return
+			}
+			switch res.Status {
+			case Applied:
+				applied++
+			case Ignored:
+				ignored++
+			case Rejected:
+				rejected = append(rejected, rejection{Index: i, Code: res.Code, Message: res.Message})
+			}
+		}
+		if err := tx.Commit(ctx); err != nil {
+			logger.Error("upload: commit", "user_id", userID, "err", err)
+			writeError(w, http.StatusServiceUnavailable, "unavailable")
+			return
+		}
+		logger.Info("upload",
+			"user_id", userID,
+			"ops", len(ops),
+			"applied", applied,
+			"ignored", ignored,
+			"rejected", len(rejected),
+		)
+		writeJSON(w, http.StatusOK, map[string]any{"rejected": rejected})
+	})
+}
+
+// decodeUpload reads and checks the body. A status other than 0 is the
+// error answer. Numbers stay json.Number, so that large integers keep
+// their exact value.
+func decodeUpload(body io.Reader, reg Registry, cfg HandlerConfig) ([]Op, int, string) {
+	raw, err := io.ReadAll(body)
+	if err != nil {
+		return nil, http.StatusBadRequest, "invalid_request"
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var doc any
+	if err := dec.Decode(&doc); err != nil || dec.More() {
+		return nil, http.StatusBadRequest, "invalid_request"
+	}
+
+	// The version check comes before the app check, because an old
+	// client can send a body that the current schema does not accept.
+	obj, ok := doc.(map[string]any)
+	if !ok {
+		return nil, http.StatusBadRequest, "invalid_request"
+	}
+	n, ok := obj["schema_version"].(json.Number)
+	if !ok {
+		return nil, http.StatusBadRequest, "invalid_request"
+	}
+	version, err := n.Int64()
+	if err != nil {
+		return nil, http.StatusBadRequest, "invalid_request"
+	}
+	if version < int64(cfg.MinSchemaVersion) {
+		return nil, http.StatusUpgradeRequired, "upgrade_required"
+	}
+	if cfg.ValidateUpload != nil {
+		if err := cfg.ValidateUpload(raw); err != nil {
+			return nil, http.StatusBadRequest, "invalid_request"
+		}
+	}
+
+	// The shape checks below keep a body without an app check from
+	// reaching ApplyOp with a wrong type.
+	items, ok := obj["ops"].([]any)
+	if !ok || len(items) == 0 {
+		return nil, http.StatusBadRequest, "invalid_request"
+	}
+	ops := make([]Op, len(items))
+	for i, item := range items {
+		m, ok := item.(map[string]any)
+		if !ok {
+			return nil, http.StatusBadRequest, "invalid_request"
+		}
+		kind, _ := m["op"].(string)
+		table, _ := m["table"].(string)
+		id, _ := m["id"].(string)
+		if kind != OpPut && kind != OpPatch && kind != OpDelete {
+			return nil, http.StatusBadRequest, "invalid_request"
+		}
+		if _, ok := reg.Tables[table]; !ok || id == "" {
+			return nil, http.StatusBadRequest, "invalid_request"
+		}
+		ops[i] = Op{Op: kind, Table: table, ID: id}
+		switch d := m["data"].(type) {
+		case nil:
+		case map[string]any:
+			ops[i].Data = d
+		default:
+			return nil, http.StatusBadRequest, "invalid_request"
+		}
+	}
+	return ops, 0, ""
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, status int, code string) {
+	writeJSON(w, status, map[string]string{"error": code})
+}
