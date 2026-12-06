@@ -2,7 +2,7 @@
 
 Shared Go code for money-tracker and todo-grande: auth, user invites, PowerSync upload and secret sealing.
 
-Module path: `github.com/KaloyanYosifov/go-shares`. The repo is private, so set `GOPRIVATE=github.com/KaloyanYosifov/*` in each consumer.
+Module path: `github.com/KaloyanYosifov/go-shares`.
 
 ## Packages
 
