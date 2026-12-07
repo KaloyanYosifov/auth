@@ -42,4 +42,4 @@ Add `go.work` and `go.work.sum` to the consumer's `.gitignore`. Do not commit th
 make vet test
 ```
 
-The tests that use PostgreSQL need Docker.
+The tests that use PostgreSQL need Docker. Run the tests through `make test`. It sets `TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE`, so the testcontainers reaper removes the containers after the run. Do not set `TESTCONTAINERS_RYUK_DISABLED`, because then the containers stay.
