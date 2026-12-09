@@ -24,8 +24,9 @@ const (
 
 // session is a valid auth-host session.
 type session struct {
-	id        string
-	userID    string
+	id     string
+	userID string
+	// createdAt is the time of the last login, the auth_time of the session.
 	createdAt time.Time
 	// cookie is the cookie value, "<session uuid>.<secret>".
 	cookie string
@@ -87,12 +88,16 @@ func (h *Handler) createSession(ctx context.Context, tx pgx.Tx, userID string) (
 	return s, nil
 }
 
-// touchSession moves the expiry of the session to sessionTTL after now.
-func (h *Handler) touchSession(ctx context.Context, tx pgx.Tx, s *session) error {
+// touchSession moves the expiry of the session to sessionTTL after now. After
+// a new login, it also sets created_at to now.
+func (h *Handler) touchSession(ctx context.Context, tx pgx.Tx, s *session, loggedIn bool) error {
 	now := h.now()
+	if loggedIn {
+		s.createdAt = now
+	}
 	_, err := tx.Exec(ctx,
-		`UPDATE auth_sessions SET last_seen_at = $2, expires_at = $3 WHERE id = $1`,
-		s.id, now, now.Add(sessionTTL))
+		`UPDATE auth_sessions SET created_at = $2, last_seen_at = $3, expires_at = $4 WHERE id = $1`,
+		s.id, s.createdAt, now, now.Add(sessionTTL))
 	if err != nil {
 		return fmt.Errorf("update auth session: %w", err)
 	}

@@ -191,6 +191,7 @@ type loginRequest struct {
 	redirectURI   string
 	state         string
 	prompt        []string
+	maxAge        *int64
 	pendingUserID string
 	pendingUntil  *time.Time
 }
@@ -199,10 +200,10 @@ type loginRequest struct {
 func (h *Handler) loadRequest(ctx context.Context, id string) (*loginRequest, error) {
 	var req loginRequest
 	err := h.pool.QueryRow(ctx,
-		`SELECT id::text, redirect_uri, COALESCE(state, ''), COALESCE(prompt, '{}'),
+		`SELECT id::text, redirect_uri, COALESCE(state, ''), COALESCE(prompt, '{}'), max_age,
 		        COALESCE(pending_user_id::text, ''), pending_until
 		 FROM auth_requests WHERE id::text = $1 AND NOT done AND expires_at > $2`, id, h.now()).
-		Scan(&req.id, &req.redirectURI, &req.state, &req.prompt, &req.pendingUserID, &req.pendingUntil)
+		Scan(&req.id, &req.redirectURI, &req.state, &req.prompt, &req.maxAge, &req.pendingUserID, &req.pendingUntil)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -237,7 +238,7 @@ func (h *Handler) loginPage(w http.ResponseWriter, r *http.Request) {
 		h.renderError(w, http.StatusInternalServerError, msgInternal)
 		return
 	}
-	if sess != nil {
+	if sess != nil && h.sessionUsable(req, sess) {
 		h.finish(w, r, req.id, sess.userID, sess)
 		return
 	}
@@ -246,6 +247,18 @@ func (h *Handler) loginPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.render(w, http.StatusOK, "login.html", page{AuthRequestID: req.id})
+}
+
+// sessionUsable reports whether the session can finish the request without a
+// new login. prompt=login and an exceeded max_age ask for a new login.
+func (h *Handler) sessionUsable(req *loginRequest, sess *session) bool {
+	if slices.Contains(req.prompt, oidc.PromptLogin) {
+		return false
+	}
+	if req.maxAge != nil && h.now().Sub(sess.createdAt) > time.Duration(*req.maxAge)*time.Second {
+		return false
+	}
+	return true
 }
 
 // redirectLoginRequired sends the login_required error to the client. op
@@ -419,6 +432,8 @@ func (h *Handler) secondFactor(tmpl, field string) http.HandlerFunc {
 // belongs to the user, else it creates a new session and sets the cookie.
 func (h *Handler) finish(w http.ResponseWriter, r *http.Request, authRequestID, userID string, sess *session) {
 	ctx := r.Context()
+	// Without sess, the user has just logged in.
+	loggedIn := sess == nil
 	if sess == nil {
 		var err error
 		if sess, err = h.currentSession(ctx, r); err != nil {
@@ -434,7 +449,7 @@ func (h *Handler) finish(w http.ResponseWriter, r *http.Request, authRequestID, 
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	if sess != nil && sess.userID == userID {
-		err = h.touchSession(ctx, tx, sess)
+		err = h.touchSession(ctx, tx, sess, loggedIn)
 	} else {
 		sess, err = h.createSession(ctx, tx, userID)
 	}

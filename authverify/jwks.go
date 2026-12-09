@@ -60,7 +60,11 @@ func (s *keySet) key(ctx context.Context, kid string) (ed25519.PublicKey, error)
 		return nil, fmt.Errorf("unknown kid %q", kid)
 	}
 
-	keys, err := s.fetch(ctx)
+	// The fetch does not stop when the client of this request goes away, so
+	// that a closed connection cannot start the wait.
+	fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultTimeout)
+	defer cancel()
+	keys, err := s.fetch(fetchCtx)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()

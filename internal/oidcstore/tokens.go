@@ -49,8 +49,26 @@ func (r *refreshRequest) SetCurrentScopes(scopes []string) { r.scopes = scopes }
 
 // CreateAccessToken returns the ID and the expiry of a new JWT access token.
 // Access tokens are not stored.
-func (s *Store) CreateAccessToken(context.Context, op.TokenRequest) (string, time.Time, error) {
+func (s *Store) CreateAccessToken(ctx context.Context, req op.TokenRequest) (string, time.Time, error) {
+	if ar, ok := req.(*authRequest); ok {
+		if err := s.consumeAuthRequest(ctx, ar.id); err != nil {
+			return "", time.Time{}, err
+		}
+	}
 	return uuid.NewString(), s.now().Add(accessTokenTTL), nil
+}
+
+// consumeAuthRequest deletes the auth request before op creates its tokens.
+// Of two token requests with the same code, only one deletes the row.
+func (s *Store) consumeAuthRequest(ctx context.Context, id string) error {
+	tag, err := s.pool.Exec(ctx, `DELETE FROM auth_requests WHERE id::text = $1`, id)
+	if err != nil {
+		return fmt.Errorf("delete auth request: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return oidc.ErrInvalidGrant().WithDescription("invalid code")
+	}
+	return nil
 }
 
 // CreateAccessAndRefreshTokens starts a refresh token family for a new login,
@@ -66,6 +84,9 @@ func (s *Store) CreateAccessAndRefreshTokens(ctx context.Context, req op.TokenRe
 		ar, ok := req.(*authRequest)
 		if !ok {
 			return "", "", time.Time{}, fmt.Errorf("unsupported token request %T", req)
+		}
+		if err := s.consumeAuthRequest(ctx, ar.id); err != nil {
+			return "", "", time.Time{}, err
 		}
 		rt, err = s.refresh.Create(ctx, ar.userID, ar.clientID, ar.authSessionID, ar.scopes, ar.audience, ar.authTime)
 	}

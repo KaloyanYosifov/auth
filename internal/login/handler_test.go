@@ -138,7 +138,18 @@ func (e *env) addUser(t *testing.T, email string) testUser {
 
 func (e *env) newRequest(t *testing.T, prompt ...string) string {
 	t.Helper()
+	return e.createRequest(t, prompt, nil)
+}
+
+func (e *env) newRequestMaxAge(t *testing.T, maxAge uint) string {
+	t.Helper()
+	return e.createRequest(t, nil, &maxAge)
+}
+
+func (e *env) createRequest(t *testing.T, prompt []string, maxAge *uint) string {
+	t.Helper()
 	req, err := e.store.CreateAuthRequest(context.Background(), &oidc.AuthRequest{
+		MaxAge:              maxAge,
 		Scopes:              []string{"openid", "email"},
 		ResponseType:        oidc.ResponseTypeCode,
 		ClientID:            "money-tracker",
@@ -492,6 +503,78 @@ func TestRevokedSessionShowsLogin(t *testing.T) {
 	}
 	if e.requestDone(t, id) {
 		t.Error("auth request is done")
+	}
+}
+
+func (e *env) authTime(t *testing.T, id string) time.Time {
+	t.Helper()
+	var at time.Time
+	if err := e.pool.QueryRow(context.Background(),
+		`SELECT auth_time FROM auth_requests WHERE id = $1`, id).Scan(&at); err != nil {
+		t.Fatal(err)
+	}
+	return at
+}
+
+func TestPromptLoginShowsLogin(t *testing.T) {
+	e := newEnv(t, false)
+	u := e.addUser(t, "a@example.com")
+	b := e.browser(t)
+	b.login(u)
+
+	e.now = e.now.Add(time.Hour)
+	id := e.newRequest(t, oidc.PromptLogin)
+	r := b.get("/login?authRequestID=" + id)
+	if r.status != http.StatusOK || !strings.Contains(r.body, `name="password"`) {
+		t.Fatalf("status = %d, no login form\n%s", r.status, r.body)
+	}
+	if e.requestDone(t, id) {
+		t.Fatal("auth request is done")
+	}
+
+	assertTOTPRedirect(t, b.password(id, u.email, testPassword), id)
+	assertCallback(t, b.post("/login/totp", url.Values{"authRequestID": {id}, "code": {e.code(t, u.secret)}}), id)
+	if got := e.authTime(t, id); !got.Equal(e.now) {
+		t.Errorf("auth_time = %v, want %v", got, e.now)
+	}
+}
+
+func TestMaxAge(t *testing.T) {
+	e := newEnv(t, false)
+	u := e.addUser(t, "a@example.com")
+	b := e.browser(t)
+	first := b.login(u)
+	loginTime := e.now
+
+	e.now = e.now.Add(10 * time.Minute)
+	id := e.newRequestMaxAge(t, 3600)
+	assertCallback(t, b.get("/login?authRequestID="+id), id)
+	if got := e.authTime(t, id); !got.Equal(loginTime) {
+		t.Errorf("auth_time = %v, want %v", got, loginTime)
+	}
+
+	id = e.newRequestMaxAge(t, 300)
+	r := b.get("/login?authRequestID=" + id)
+	if r.status != http.StatusOK || !strings.Contains(r.body, `name="password"`) {
+		t.Fatalf("status = %d, no login form\n%s", r.status, r.body)
+	}
+	assertTOTPRedirect(t, b.password(id, u.email, testPassword), id)
+	assertCallback(t, b.post("/login/totp", url.Values{"authRequestID": {id}, "code": {e.code(t, u.secret)}}), id)
+
+	// The new login counts for the next request.
+	id2 := e.newRequestMaxAge(t, 300)
+	assertCallback(t, b.get("/login?authRequestID="+id2), id2)
+	if got := e.authTime(t, id2); !got.Equal(e.now) {
+		t.Errorf("auth_time = %v, want %v", got, e.now)
+	}
+	var s1, s2 string
+	if err := e.pool.QueryRow(context.Background(),
+		`SELECT (SELECT auth_session_id::text FROM auth_requests WHERE id = $1),
+		        (SELECT auth_session_id::text FROM auth_requests WHERE id = $2)`, first, id2).Scan(&s1, &s2); err != nil {
+		t.Fatal(err)
+	}
+	if s1 != s2 {
+		t.Errorf("auth sessions differ: %s and %s", s1, s2)
 	}
 }
 

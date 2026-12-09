@@ -284,6 +284,49 @@ func TestCodeOnce(t *testing.T) {
 	}
 }
 
+// Two token requests with the same code can both get the auth request before
+// DeleteAuthRequest. Only the first one gets tokens.
+func TestCodeTokensOnce(t *testing.T) {
+	for name, create := range map[string]func(*oidcstore.Store, op.AuthRequest) error{
+		"access token": func(s *oidcstore.Store, r op.AuthRequest) error {
+			_, _, err := s.CreateAccessToken(context.Background(), r)
+			return err
+		},
+		"access and refresh tokens": func(s *oidcstore.Store, r op.AuthRequest) error {
+			_, _, _, err := s.CreateAccessAndRefreshTokens(context.Background(), r, "")
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			ctx := context.Background()
+			userID := f.insertUser(t, "a@example.com")
+			sessionID := f.insertAuthSession(t, userID, "secret")
+			req := f.createRequest(t, "money-tracker", []string{"openid", "offline_access"})
+			f.finish(t, req.GetID(), userID, sessionID)
+			if err := f.store.SaveAuthCode(ctx, req.GetID(), "code-1"); err != nil {
+				t.Fatalf("SaveAuthCode: %v", err)
+			}
+			first, err := f.store.AuthRequestByCode(ctx, "code-1")
+			if err != nil {
+				t.Fatalf("AuthRequestByCode: %v", err)
+			}
+			second, err := f.store.AuthRequestByCode(ctx, "code-1")
+			if err != nil {
+				t.Fatalf("AuthRequestByCode: %v", err)
+			}
+
+			if err := create(f.store, first); err != nil {
+				t.Fatalf("first token request: %v", err)
+			}
+			err = create(f.store, second)
+			if oidcErrorType(err) != string(oidc.InvalidGrant) {
+				t.Fatalf("second token request = %v, want invalid_grant", err)
+			}
+		})
+	}
+}
+
 func TestCodeStoredAsHash(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()

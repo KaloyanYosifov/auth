@@ -55,6 +55,10 @@ func New(cfg Config) (*Verifier, error) {
 type claims struct {
 	jwt.RegisteredClaims
 	Email string `json:"email"`
+	// Only ID tokens have these claims.
+	Azp    string `json:"azp"`
+	Nonce  string `json:"nonce"`
+	AtHash string `json:"at_hash"`
 }
 
 // RequireUser lets a request through only with a valid access token in the
@@ -97,6 +101,9 @@ func (v *Verifier) parse(r *http.Request, token string) (*claims, error) {
 	}
 	if c.Subject == "" {
 		return nil, errors.New("token has no subject")
+	}
+	if c.Azp != "" || c.Nonce != "" || c.AtHash != "" {
+		return nil, errors.New("token is an ID token")
 	}
 	return &c, nil
 }

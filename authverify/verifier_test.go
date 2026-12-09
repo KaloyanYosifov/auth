@@ -1,6 +1,7 @@
 package authverify_test
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
@@ -97,7 +98,10 @@ func newVerifier(t *testing.T, s *jwksServer, audience string) *authverify.Verif
 
 type claims struct {
 	jwt.RegisteredClaims
-	Email string `json:"email,omitempty"`
+	Email  string `json:"email,omitempty"`
+	Azp    string `json:"azp,omitempty"`
+	Nonce  string `json:"nonce,omitempty"`
+	AtHash string `json:"at_hash,omitempty"`
 }
 
 func validClaims(audience ...string) claims {
@@ -289,6 +293,40 @@ func TestFetchFailureKeepsKeys(t *testing.T) {
 	s.setFail(true)
 	// The unknown kid makes the verifier fetch again, and that fetch fails.
 	assertUnauthorized(t, v, "Bearer "+sign(t, b, validClaims("tg-api")))
+	assertPass(t, v, sign(t, a, validClaims("tg-api")))
+}
+
+func TestIDTokenRejected(t *testing.T) {
+	a := newKey(t, "a")
+	v := newVerifier(t, newJWKSServer(t, a), "mt-api")
+	for name, change := range map[string]func(*claims){
+		"azp":     func(c *claims) { c.Azp = "money-tracker" },
+		"nonce":   func(c *claims) { c.Nonce = "n-1" },
+		"at_hash": func(c *claims) { c.AtHash = "h-1" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := validClaims("money-tracker", "mt-api")
+			change(&c)
+			assertUnauthorized(t, v, "Bearer "+sign(t, a, c))
+		})
+	}
+}
+
+func TestCanceledRequestStillLoadsKeys(t *testing.T) {
+	a := newKey(t, "a")
+	v := newVerifier(t, newJWKSServer(t, a), "tg-api")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	req := httptest.NewRequest(http.MethodGet, "/api/thing", nil).WithContext(ctx)
+	req.Header.Set("Authorization", "Bearer "+sign(t, a, validClaims("tg-api")))
+	rec := httptest.NewRecorder()
+	v.RequireUser(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})).ServeHTTP(rec, req)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204", rec.Code)
+	}
 	assertPass(t, v, sign(t, a, validClaims("tg-api")))
 }
 
