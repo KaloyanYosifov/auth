@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/KaloyanYosifov/auth/ratelimit"
 	"github.com/KaloyanYosifov/auth/secretbox"
 	"github.com/KaloyanYosifov/auth/users"
 )
@@ -62,7 +63,7 @@ type Handlers struct {
 	users   *users.Store
 	refresh *RefreshStore
 	lockout *Lockout
-	limiter *IPLimiter
+	limiter *ratelimit.IPLimiter
 }
 
 // NewHandlers makes the handlers. It panics when a Config field is empty,
@@ -92,7 +93,7 @@ func NewHandlers(d Deps) *Handlers {
 		users:        users.NewStore(d.Pool),
 		refresh:      NewRefreshStore(d.Pool),
 		lockout:      NewLockout(d.Pool),
-		limiter:      NewIPLimiter(),
+		limiter:      ratelimit.NewIPLimiter(),
 	}
 	h.users.Now = now
 	h.refresh.Now = now
@@ -125,7 +126,7 @@ var dummyHash = sync.OnceValue(func() string {
 
 func (h *Handlers) rateLimited(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !h.limiter.Allow(limiterKey(h.clientIP(r)), h.now()) {
+		if !h.limiter.Allow(ratelimit.Key(h.clientIP(r)), h.now()) {
 			writeError(w, http.StatusTooManyRequests, "rate_limited")
 			return
 		}

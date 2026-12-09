@@ -13,43 +13,6 @@ import (
 	"github.com/KaloyanYosifov/auth/sharesdb"
 )
 
-func TestIPLimiter(t *testing.T) {
-	now := time.Date(2026, 10, 19, 12, 0, 0, 0, time.UTC)
-	l := auth.NewIPLimiter()
-
-	for i := range 10 {
-		if !l.Allow("192.0.2.1", now) {
-			t.Fatalf("attempt %d was refused", i+1)
-		}
-	}
-	if l.Allow("192.0.2.1", now) {
-		t.Fatal("attempt 11 was allowed")
-	}
-	if !l.Allow("192.0.2.2", now) {
-		t.Fatal("another IP was refused")
-	}
-
-	later := now.Add(time.Minute)
-	for i := range 10 {
-		if !l.Allow("192.0.2.1", later) {
-			t.Fatalf("attempt %d after a minute was refused", i+1)
-		}
-	}
-	if l.Allow("192.0.2.1", later) {
-		t.Fatal("attempt 11 after a minute was allowed")
-	}
-}
-
-func TestIPLimiterRemovesIdleEntries(t *testing.T) {
-	now := time.Date(2026, 10, 19, 12, 0, 0, 0, time.UTC)
-	l := auth.NewIPLimiter()
-	l.Allow("192.0.2.1", now)
-	l.Allow("192.0.2.2", now.Add(11*time.Minute))
-	if n := l.Len(); n != 1 {
-		t.Fatalf("Len = %d, want 1", n)
-	}
-}
-
 type lockoutUser struct {
 	failedLogins int
 	lockedUntil  *time.Time

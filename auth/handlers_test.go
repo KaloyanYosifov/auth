@@ -24,6 +24,7 @@ import (
 	"github.com/KaloyanYosifov/auth/auth"
 	"github.com/KaloyanYosifov/auth/httpx"
 	"github.com/KaloyanYosifov/auth/pgtest"
+	"github.com/KaloyanYosifov/auth/ratelimit"
 	"github.com/KaloyanYosifov/auth/secretbox"
 	"github.com/KaloyanYosifov/auth/sharesdb"
 	"github.com/KaloyanYosifov/auth/users"
@@ -669,7 +670,7 @@ func TestRateLimitedRoutes(t *testing.T) {
 		return env.serve(req)
 	}
 
-	for i := range auth.LoginAttemptsPerMinute {
+	for i := range ratelimit.LoginAttemptsPerMinute {
 		if rec := fromIP("192.0.2.1", "/api/auth/login"); rec.Code == http.StatusTooManyRequests {
 			t.Fatalf("request %d was limited", i+1)
 		}
@@ -685,7 +686,7 @@ func TestRateLimitedRoutes(t *testing.T) {
 	}
 
 	// All addresses of one IPv6 /64 share one bucket.
-	for i := range auth.LoginAttemptsPerMinute {
+	for i := range ratelimit.LoginAttemptsPerMinute {
 		ip := fmt.Sprintf("2001:db8:0:1::%x", i+1)
 		if rec := fromIP(ip, "/api/auth/login"); rec.Code == http.StatusTooManyRequests {
 			t.Fatalf("IPv6 request %d was limited", i+1)
