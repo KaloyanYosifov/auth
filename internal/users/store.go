@@ -28,11 +28,8 @@ var (
 
 // Invite is the data that an invite carries.
 type Invite struct {
-	Email string
-	Role  string
-	// Meta is app-specific data of the invite, for example the currency of a
-	// new money-tracker user. It is stored in invites.meta as JSON.
-	Meta      map[string]string
+	Email     string
+	Role      string
 	ExpiresAt time.Time
 }
 
@@ -46,10 +43,6 @@ type querier interface {
 type Store struct {
 	pool *pgxpool.Pool
 	Now  func() time.Time
-	// ResetMeta returns the meta of the new invite that ResetTOTP makes. It
-	// runs in the transaction of the reset. If it is nil, ResetTOTP copies the
-	// meta of the last invite for the email.
-	ResetMeta func(ctx context.Context, tx pgx.Tx, userID, email string) (map[string]string, error)
 }
 
 func NewStore(pool *pgxpool.Pool) *Store {
@@ -57,20 +50,17 @@ func NewStore(pool *pgxpool.Pool) *Store {
 }
 
 // CreateInvite stores a new invite and returns its plain token.
-func (s *Store) CreateInvite(ctx context.Context, email, role string, meta map[string]string) (string, error) {
-	return s.createInvite(ctx, s.pool, email, role, meta)
+func (s *Store) CreateInvite(ctx context.Context, email, role string) (string, error) {
+	return s.createInvite(ctx, s.pool, email, role)
 }
 
-func (s *Store) createInvite(ctx context.Context, q querier, email, role string, meta map[string]string) (string, error) {
+func (s *Store) createInvite(ctx context.Context, q querier, email, role string) (string, error) {
 	email = strings.TrimSpace(email)
 	if email == "" {
 		return "", errors.New("email is required")
 	}
 	if role != "admin" && role != "user" {
 		return "", fmt.Errorf("role %q is not admin or user", role)
-	}
-	if meta == nil {
-		meta = map[string]string{}
 	}
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
@@ -85,9 +75,9 @@ func (s *Store) createInvite(ctx context.Context, q querier, email, role string,
 		return "", fmt.Errorf("invalidate old invites: %w", err)
 	}
 	_, err = q.Exec(ctx,
-		`INSERT INTO invites (token_hash, email, meta, role, expires_at)
-		 VALUES ($1, $2, $3, $4, $5)`,
-		hashInviteToken(token), email, meta, role, s.Now().Add(InviteTTL))
+		`INSERT INTO invites (token_hash, email, role, expires_at)
+		 VALUES ($1, $2, $3, $4)`,
+		hashInviteToken(token), email, role, s.Now().Add(InviteTTL))
 	if err != nil {
 		return "", fmt.Errorf("insert invite: %w", err)
 	}
@@ -121,9 +111,9 @@ func (s *Store) loadInvite(ctx context.Context, q querier, token, lock string) (
 		usedAt *time.Time
 	)
 	err := q.QueryRow(ctx,
-		`SELECT email::text, meta, role, expires_at, used_at
+		`SELECT email::text, role, expires_at, used_at
 		 FROM invites WHERE token_hash = $1`+lock, hashInviteToken(token)).
-		Scan(&inv.Email, &inv.Meta, &inv.Role, &inv.ExpiresAt, &usedAt)
+		Scan(&inv.Email, &inv.Role, &inv.ExpiresAt, &usedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Invite{}, ErrInviteInvalid
 	}
@@ -154,9 +144,8 @@ func (s *Store) UserIDByEmail(ctx context.Context, email string) (string, error)
 }
 
 // ResetTOTP removes the TOTP secret and the recovery codes of the user, ends
-// all sessions and returns a new invite token for the same email and role.
-// The meta of the new invite comes from ResetMeta, or else from the last
-// invite for the email. The user accepts the invite to set a new password and TOTP.
+// all refresh tokens and returns a new invite token for the same email and
+// role. The user accepts the invite to set a new password and TOTP.
 func (s *Store) ResetTOTP(ctx context.Context, email string) (string, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -190,25 +179,7 @@ func (s *Store) ResetTOTP(ctx context.Context, email string) (string, error) {
 		return "", fmt.Errorf("revoke sessions: %w", err)
 	}
 
-	var meta map[string]string
-	if s.ResetMeta != nil {
-		meta, err = s.ResetMeta(ctx, tx, userID, userEmail)
-		if err != nil {
-			return "", fmt.Errorf("reset meta: %w", err)
-		}
-	} else {
-		err = tx.QueryRow(ctx,
-			`SELECT meta FROM invites WHERE email = $1 ORDER BY expires_at DESC LIMIT 1`,
-			userEmail).Scan(&meta)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return "", fmt.Errorf("find invite meta: %w", err)
-		}
-	}
-	if meta == nil {
-		meta = map[string]string{}
-	}
-
-	token, err := s.createInvite(ctx, tx, userEmail, role, meta)
+	token, err := s.createInvite(ctx, tx, userEmail, role)
 	if err != nil {
 		return "", err
 	}

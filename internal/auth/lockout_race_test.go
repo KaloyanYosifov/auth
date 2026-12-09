@@ -3,24 +3,19 @@ package auth_test
 import (
 	"context"
 	"errors"
-	"net/http"
-	"slices"
 	"sync"
 	"testing"
-	"time"
 
-	"github.com/pquerna/otp/totp"
-
-	"github.com/KaloyanYosifov/auth/auth"
+	"github.com/KaloyanYosifov/auth/internal/auth"
+	"github.com/KaloyanYosifov/auth/internal/authdb"
 	"github.com/KaloyanYosifov/auth/pgtest"
-	"github.com/KaloyanYosifov/auth/sharesdb"
 )
 
 // Concurrent wrong passwords must not get more than MaxFailedLogins tries
 // before the lock.
 func TestLockoutConcurrentPasswords(t *testing.T) {
 	ctx := context.Background()
-	pool := pgtest.StartPostgres(t, pgtest.Options{Migrate: sharesdb.Migrate})
+	pool := pgtest.StartPostgres(t, pgtest.Options{Migrate: authdb.Migrate})
 	lockout := auth.NewLockout(pool)
 	hash, err := auth.HashPassword("correct horse battery")
 	if err != nil {
@@ -52,62 +47,12 @@ func TestLockoutConcurrentPasswords(t *testing.T) {
 	}
 }
 
-// Concurrent wrong TOTP codes must not get more than MaxFailedLogins tries
-// before the lock.
-func TestLoginTOTPConcurrentGuesses(t *testing.T) {
-	env := newAuthEnv(t, true)
-	u := env.register("a@example.com")
-	env.advance(30 * time.Second)
-	mfa := env.mfaToken("a@example.com")
-
-	// A code that matches none of the accepted steps.
-	var valid []string
-	for d := -1; d <= 1; d++ {
-		c, err := totp.GenerateCode(u.secret, env.now.Add(time.Duration(d)*30*time.Second))
-		if err != nil {
-			t.Fatal(err)
-		}
-		valid = append(valid, c)
-	}
-	wrong := "000000"
-	for slices.Contains(valid, wrong) {
-		wrong = string(rune(wrong[0]+1)) + wrong[1:]
-	}
-
-	const n = 15
-	reqs := make([]*http.Request, n)
-	for i := range reqs {
-		reqs[i] = env.request("POST", "/api/auth/login/totp", map[string]string{"mfa_token": mfa, "code": wrong})
-	}
-	codes := make([]int, n)
-	var wg sync.WaitGroup
-	for i := range n {
-		wg.Go(func() { codes[i] = env.serve(reqs[i]).Code })
-	}
-	wg.Wait()
-
-	var invalid, locked int
-	for _, c := range codes {
-		switch c {
-		case http.StatusUnauthorized:
-			invalid++
-		case http.StatusTooManyRequests:
-			locked++
-		default:
-			t.Fatalf("unexpected status %d", c)
-		}
-	}
-	if invalid != auth.MaxFailedLogins {
-		t.Errorf("invalid_code answers = %d, locked = %d, want %d checked codes", invalid, locked, auth.MaxFailedLogins)
-	}
-}
-
 // CheckPassword counts each attempt before the slow check. A correct
 // password must take that count back, also when it is the attempt that would
 // lock the user.
 func TestLockoutCorrectPasswordTakesBackFailure(t *testing.T) {
 	ctx := context.Background()
-	pool := pgtest.StartPostgres(t, pgtest.Options{Migrate: sharesdb.Migrate})
+	pool := pgtest.StartPostgres(t, pgtest.Options{Migrate: authdb.Migrate})
 	lockout := auth.NewLockout(pool)
 	const password = "correct horse battery"
 	hash, err := auth.HashPassword(password)

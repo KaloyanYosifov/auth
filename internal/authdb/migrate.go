@@ -1,6 +1,6 @@
-// Package sharesdb owns the migrations of the tables that go-shares uses:
-// users, invites, recovery_codes, refresh_tokens and deleted_records.
-package sharesdb
+// Package authdb owns the migrations of the auth-server database: users,
+// invites, recovery_codes, auth_sessions, refresh_tokens and auth_requests.
+package authdb
 
 import (
 	"context"
@@ -13,18 +13,15 @@ import (
 	"github.com/pressly/goose/v3"
 )
 
-// TableName is the goose version table of the go-shares migrations. It is
-// separate from the goose table of the app, so both sets of migrations can run
-// on one database.
-const TableName = "go_shares_db_version"
+// TableName is the goose version table of the auth-server migrations.
+const TableName = "auth_db_version"
 
 //go:embed migrations/*.sql
 var migrationFiles embed.FS
 
-// Migrate applies all pending go-shares migrations to the database of pool.
-// Do not call it on a database whose app migrations already created these
-// tables: the CREATE TABLE statements fail. The first migration creates the
-// citext extension, which can need extra privileges on a managed PostgreSQL.
+// Migrate applies all pending auth-server migrations to the database of pool.
+// The first migration creates the citext extension, which can need extra
+// privileges on a managed PostgreSQL.
 func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 	conn := stdlib.OpenDBFromPool(pool)
 	defer conn.Close()

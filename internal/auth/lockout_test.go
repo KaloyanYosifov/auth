@@ -8,9 +8,9 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/KaloyanYosifov/auth/auth"
+	"github.com/KaloyanYosifov/auth/internal/auth"
+	"github.com/KaloyanYosifov/auth/internal/authdb"
 	"github.com/KaloyanYosifov/auth/pgtest"
-	"github.com/KaloyanYosifov/auth/sharesdb"
 )
 
 type lockoutUser struct {
@@ -32,7 +32,7 @@ func readLockout(t *testing.T, pool *pgxpool.Pool, userID string) lockoutUser {
 
 func TestUserLockout(t *testing.T) {
 	ctx := context.Background()
-	pool := pgtest.StartPostgres(t, pgtest.Options{Migrate: sharesdb.Migrate})
+	pool := pgtest.StartPostgres(t, pgtest.Options{Migrate: authdb.Migrate})
 	lockout := auth.NewLockout(pool)
 	now := time.Date(2026, 10, 19, 12, 0, 0, 0, time.UTC)
 	lockout.Now = func() time.Time { return now }

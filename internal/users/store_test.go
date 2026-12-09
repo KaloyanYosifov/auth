@@ -9,17 +9,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/KaloyanYosifov/auth/internal/authdb"
+	"github.com/KaloyanYosifov/auth/internal/users"
 	"github.com/KaloyanYosifov/auth/pgtest"
-	"github.com/KaloyanYosifov/auth/sharesdb"
-	"github.com/KaloyanYosifov/auth/users"
 )
 
 func newStore(t *testing.T) (*users.Store, *pgxpool.Pool, *time.Time) {
 	t.Helper()
-	pool := pgtest.StartPostgres(t, pgtest.Options{Migrate: sharesdb.Migrate})
+	pool := pgtest.StartPostgres(t, pgtest.Options{Migrate: authdb.Migrate})
 	store := users.NewStore(pool)
 	now := time.Date(2026, 10, 19, 12, 0, 0, 0, time.UTC)
 	store.Now = func() time.Time { return now }
@@ -30,7 +29,7 @@ func TestCreateInvite(t *testing.T) {
 	ctx := context.Background()
 	store, pool, now := newStore(t)
 
-	token, err := store.CreateInvite(ctx, "Anna@Example.com", "admin", map[string]string{"currency": "EUR"})
+	token, err := store.CreateInvite(ctx, "Anna@Example.com", "admin")
 	if err != nil {
 		t.Fatalf("CreateInvite: %v", err)
 	}
@@ -45,7 +44,6 @@ func TestCreateInvite(t *testing.T) {
 	var (
 		hash      []byte
 		email     string
-		meta      map[string]string
 		role      string
 		expiresAt time.Time
 		count     int
@@ -57,8 +55,8 @@ func TestCreateInvite(t *testing.T) {
 		t.Fatalf("invites has %d rows, want 1", count)
 	}
 	err = pool.QueryRow(ctx,
-		`SELECT token_hash, email::text, meta, role, expires_at FROM invites`).
-		Scan(&hash, &email, &meta, &role, &expiresAt)
+		`SELECT token_hash, email::text, role, expires_at FROM invites`).
+		Scan(&hash, &email, &role, &expiresAt)
 	if err != nil {
 		t.Fatalf("read invite: %v", err)
 	}
@@ -69,8 +67,8 @@ func TestCreateInvite(t *testing.T) {
 	if bytes.Contains(hash, []byte(token)) {
 		t.Fatal("the plain token is stored")
 	}
-	if email != "Anna@Example.com" || meta["currency"] != "EUR" || role != "admin" {
-		t.Fatalf("invite = %q %v %q", email, meta, role)
+	if email != "Anna@Example.com" || role != "admin" {
+		t.Fatalf("invite = %q %q", email, role)
 	}
 	if !expiresAt.Equal(now.Add(72 * time.Hour)) {
 		t.Fatalf("expires_at = %v, want %v", expiresAt, now.Add(72*time.Hour))
@@ -80,7 +78,7 @@ func TestCreateInvite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CheckInvite: %v", err)
 	}
-	if inv.Email != "Anna@Example.com" || inv.Meta["currency"] != "EUR" || inv.Role != "admin" {
+	if inv.Email != "Anna@Example.com" || inv.Role != "admin" {
 		t.Fatalf("CheckInvite = %+v", inv)
 	}
 }
@@ -94,7 +92,7 @@ func TestCreateInviteRejectsBadInput(t *testing.T) {
 		{"a@example.com", "root"},
 	}
 	for _, c := range cases {
-		if _, err := store.CreateInvite(ctx, c.email, c.role, nil); err == nil {
+		if _, err := store.CreateInvite(ctx, c.email, c.role); err == nil {
 			t.Errorf("CreateInvite(%q, %q) returned no error", c.email, c.role)
 		}
 	}
@@ -108,7 +106,7 @@ func TestAcceptInviteRejectsExpiredOrUsed(t *testing.T) {
 		t.Fatalf("unknown token: err = %v, want ErrInviteInvalid", err)
 	}
 
-	token, err := store.CreateInvite(ctx, "a@example.com", "user", nil)
+	token, err := store.CreateInvite(ctx, "a@example.com", "user")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +138,7 @@ func TestAcceptInviteRejectsExpiredOrUsed(t *testing.T) {
 	}
 	_ = tx.Rollback(ctx)
 
-	expiring, err := store.CreateInvite(ctx, "b@example.com", "user", nil)
+	expiring, err := store.CreateInvite(ctx, "b@example.com", "user")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +175,7 @@ func TestResetTOTP(t *testing.T) {
 	store, pool, _ := newStore(t)
 
 	userID := insertTOTPUser(t, pool)
-	if _, err := store.CreateInvite(ctx, "a@example.com", "admin", map[string]string{"currency": "BGN"}); err != nil {
+	if _, err := store.CreateInvite(ctx, "a@example.com", "admin"); err != nil {
 		t.Fatalf("CreateInvite: %v", err)
 	}
 	_, err := pool.Exec(ctx,
@@ -186,9 +184,13 @@ func TestResetTOTP(t *testing.T) {
 		t.Fatalf("insert recovery codes: %v", err)
 	}
 	_, err = pool.Exec(ctx,
-		`INSERT INTO refresh_tokens (id, user_id, family_id, token_hash, device_name, expires_at)
-		 VALUES (gen_random_uuid(), $1, gen_random_uuid(), '\x01', 'iPhone', now() + interval '1 day'),
-		        (gen_random_uuid(), $1, gen_random_uuid(), '\x02', 'Web', now() + interval '1 day')`, userID)
+		`WITH s AS (
+		   INSERT INTO auth_sessions (id, user_id, secret_hash, expires_at)
+		   VALUES (gen_random_uuid(), $1, '\x01', now() + interval '1 day') RETURNING id)
+		 INSERT INTO refresh_tokens
+		   (id, user_id, family_id, token_hash, client_id, auth_session_id, scopes, audience, auth_time, expires_at)
+		 SELECT gen_random_uuid(), $1, gen_random_uuid(), t.hash, t.client, s.id, '{openid}', '{}', now(), now() + interval '1 day'
+		 FROM s, (VALUES ('\x01'::bytea, 'money-tracker'), ('\x02'::bytea, 'todo-grande')) AS t (hash, client)`, userID)
 	if err != nil {
 		t.Fatalf("insert refresh tokens: %v", err)
 	}
@@ -233,7 +235,7 @@ func TestResetTOTP(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CheckInvite of the reset invite: %v", err)
 	}
-	if inv.Email != "a@example.com" || inv.Role != "admin" || inv.Meta["currency"] != "BGN" {
+	if inv.Email != "a@example.com" || inv.Role != "admin" {
 		t.Fatalf("reset invite = %+v", inv)
 	}
 
@@ -250,80 +252,6 @@ func TestResetTOTP(t *testing.T) {
 
 	if _, err := store.ResetTOTP(ctx, "nobody@example.com"); !errors.Is(err, users.ErrUserNotFound) {
 		t.Fatalf("ResetTOTP unknown email: err = %v, want ErrUserNotFound", err)
-	}
-}
-
-func TestResetTOTPCopiesLastInviteMeta(t *testing.T) {
-	ctx := context.Background()
-	store, pool, now := newStore(t)
-
-	insertTOTPUser(t, pool)
-	if _, err := store.CreateInvite(ctx, "a@example.com", "admin", map[string]string{"currency": "USD"}); err != nil {
-		t.Fatal(err)
-	}
-	*now = now.Add(time.Hour)
-	if _, err := store.CreateInvite(ctx, "a@example.com", "admin", map[string]string{"currency": "EUR"}); err != nil {
-		t.Fatal(err)
-	}
-
-	token, err := store.ResetTOTP(ctx, "a@example.com")
-	if err != nil {
-		t.Fatalf("ResetTOTP: %v", err)
-	}
-	inv, err := store.CheckInvite(ctx, token)
-	if err != nil {
-		t.Fatalf("CheckInvite: %v", err)
-	}
-	if len(inv.Meta) != 1 || inv.Meta["currency"] != "EUR" {
-		t.Fatalf("reset invite meta = %v, want currency EUR", inv.Meta)
-	}
-}
-
-func TestResetTOTPWithoutInviteUsesEmptyMeta(t *testing.T) {
-	ctx := context.Background()
-	store, pool, _ := newStore(t)
-
-	insertTOTPUser(t, pool)
-	token, err := store.ResetTOTP(ctx, "a@example.com")
-	if err != nil {
-		t.Fatalf("ResetTOTP: %v", err)
-	}
-	inv, err := store.CheckInvite(ctx, token)
-	if err != nil {
-		t.Fatalf("CheckInvite: %v", err)
-	}
-	if inv.Meta == nil || len(inv.Meta) != 0 {
-		t.Fatalf("reset invite meta = %#v, want an empty map", inv.Meta)
-	}
-}
-
-func TestResetTOTPUsesHook(t *testing.T) {
-	ctx := context.Background()
-	store, pool, _ := newStore(t)
-
-	userID := insertTOTPUser(t, pool)
-	if _, err := store.CreateInvite(ctx, "a@example.com", "admin", map[string]string{"currency": "EUR"}); err != nil {
-		t.Fatal(err)
-	}
-	var gotUserID, gotEmail string
-	store.ResetMeta = func(ctx context.Context, tx pgx.Tx, userID, email string) (map[string]string, error) {
-		gotUserID, gotEmail = userID, email
-		return map[string]string{"currency": "BGN"}, nil
-	}
-
-	token, err := store.ResetTOTP(ctx, "a@example.com")
-	if err != nil {
-		t.Fatalf("ResetTOTP: %v", err)
-	}
-	if gotUserID != userID || gotEmail != "a@example.com" {
-		t.Fatalf("hook got user %q email %q, want %q a@example.com", gotUserID, gotEmail, userID)
-	}
-	inv, err := store.CheckInvite(ctx, token)
-	if err != nil {
-		t.Fatalf("CheckInvite: %v", err)
-	}
-	if len(inv.Meta) != 1 || inv.Meta["currency"] != "BGN" {
-		t.Fatalf("reset invite meta = %v, want currency BGN", inv.Meta)
 	}
 }
 

@@ -7,12 +7,12 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/KaloyanYosifov/auth/auth"
+	"github.com/KaloyanYosifov/auth/internal/auth"
 )
 
 // rotateHeld does the writes of a rotation of the session in an open
 // transaction, as Rotate does, and returns a function that commits it.
-func rotateHeld(t *testing.T, pool *pgxpool.Pool, userID, sessionID string) func() {
+func rotateHeld(t *testing.T, pool *pgxpool.Pool, userID, sessionID, authSessionID string) func() {
 	t.Helper()
 	ctx := context.Background()
 	tx, err := pool.Begin(ctx)
@@ -33,9 +33,11 @@ func rotateHeld(t *testing.T, pool *pgxpool.Pool, userID, sessionID string) func
 		},
 		func() error {
 			_, err := tx.Exec(ctx,
-				`INSERT INTO refresh_tokens (id, user_id, family_id, token_hash, device_name, expires_at)
-				 VALUES (gen_random_uuid(), $1, $2, gen_random_uuid()::text::bytea, 'iPhone', now() + interval '1 day')`,
-				userID, sessionID)
+				`INSERT INTO refresh_tokens
+				   (id, user_id, family_id, token_hash, client_id, auth_session_id, scopes, audience, auth_time, expires_at)
+				 VALUES (gen_random_uuid(), $1, $2, gen_random_uuid()::text::bytea, 'money-tracker', $3,
+				         '{openid}', '{mt-api}', now(), now() + interval '1 day')`,
+				userID, sessionID, authSessionID)
 			return err
 		},
 		func() error {
@@ -92,8 +94,8 @@ func TestRevokeDuringRotate(t *testing.T) {
 	store, pool, _ := newRefreshStore(t)
 
 	cases := map[string]func(userID string, rt auth.RefreshToken) error{
-		"revoke_session": func(userID string, rt auth.RefreshToken) error {
-			return store.RevokeSession(ctx, userID, rt.SessionID)
+		"revoke_auth_session": func(_ string, rt auth.RefreshToken) error {
+			return store.RevokeAuthSession(ctx, rt.AuthSessionID)
 		},
 		"revoke_all": func(userID string, _ auth.RefreshToken) error {
 			return store.RevokeAllForUser(ctx, userID)
@@ -104,12 +106,9 @@ func TestRevokeDuringRotate(t *testing.T) {
 	}
 	for name, revoke := range cases {
 		t.Run(name, func(t *testing.T) {
-			userID := insertUser(t, pool, name+"@example.com")
-			rt, err := store.Create(ctx, userID, "iPhone")
-			if err != nil {
-				t.Fatal(err)
-			}
-			commit := rotateHeld(t, pool, userID, rt.SessionID)
+			userID, authSessionID := insertLogin(t, pool, name+"@example.com")
+			rt := create(t, store, userID, "money-tracker", authSessionID)
+			commit := rotateHeld(t, pool, userID, rt.SessionID, authSessionID)
 
 			done := make(chan error, 1)
 			go func() { done <- revoke(userID, rt) }()

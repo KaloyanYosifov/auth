@@ -17,28 +17,24 @@ import (
 const RefreshTokenTTL = 90 * 24 * time.Hour
 
 var (
-	ErrTokenInvalid    = errors.New("refresh token is not valid")
-	ErrTokenExpired    = errors.New("refresh token expired")
-	ErrTokenReused     = errors.New("refresh token was used again after rotation")
-	ErrTokenRevoked    = errors.New("session was revoked")
-	ErrSessionNotFound = errors.New("session not found")
+	ErrTokenInvalid = errors.New("refresh token is not valid")
+	ErrTokenExpired = errors.New("refresh token expired")
+	ErrTokenReused  = errors.New("refresh token was used again after rotation")
+	ErrTokenRevoked = errors.New("session was revoked")
 )
 
 // RefreshToken is a new plain refresh token. SessionID is the token family:
-// it stays the same over all rotations of one login.
+// it stays the same over all rotations of one client login. AuthSessionID is
+// the login on the auth host that the client login came from.
 type RefreshToken struct {
-	Token     string
-	UserID    string
-	SessionID string
-}
-
-// Session is one active login of a user.
-type Session struct {
-	ID         string
-	DeviceName string
-	CreatedAt  time.Time
-	LastUsedAt time.Time
-	Current    bool
+	Token         string
+	UserID        string
+	SessionID     string
+	ClientID      string
+	AuthSessionID string
+	Scopes        []string
+	Audience      []string
+	AuthTime      time.Time
 }
 
 // RefreshStore keeps refresh tokens in the refresh_tokens table. It stores
@@ -52,8 +48,9 @@ func NewRefreshStore(pool *pgxpool.Pool) *RefreshStore {
 	return &RefreshStore{pool: pool, Now: time.Now}
 }
 
-// Create starts a new session for the user and returns its first token.
-func (s *RefreshStore) Create(ctx context.Context, userID, deviceName string) (RefreshToken, error) {
+// Create starts a new token family for a client login of the user and
+// returns its first token.
+func (s *RefreshStore) Create(ctx context.Context, userID, clientID, authSessionID string, scopes, audience []string, authTime time.Time) (RefreshToken, error) {
 	token, hash, err := newRefreshToken()
 	if err != nil {
 		return RefreshToken{}, err
@@ -62,20 +59,31 @@ func (s *RefreshStore) Create(ctx context.Context, userID, deviceName string) (R
 	var familyID string
 	err = s.pool.QueryRow(ctx,
 		`INSERT INTO refresh_tokens
-		   (id, user_id, family_id, token_hash, device_name, created_at, last_used_at, expires_at)
-		 VALUES (gen_random_uuid(), $1, gen_random_uuid(), $2, $3, $4, $4, $5)
+		   (id, user_id, family_id, token_hash, client_id, auth_session_id, scopes, audience, auth_time,
+		    created_at, last_used_at, expires_at)
+		 VALUES (gen_random_uuid(), $1, gen_random_uuid(), $2, $3, $4, $5, $6, $7, $8, $8, $9)
 		 RETURNING family_id::text`,
-		userID, hash, deviceName, now, now.Add(RefreshTokenTTL)).Scan(&familyID)
+		userID, hash, clientID, authSessionID, scopes, audience, authTime, now, now.Add(RefreshTokenTTL)).
+		Scan(&familyID)
 	if err != nil {
 		return RefreshToken{}, fmt.Errorf("insert refresh token: %w", err)
 	}
-	return RefreshToken{Token: token, UserID: userID, SessionID: familyID}, nil
+	return RefreshToken{
+		Token:         token,
+		UserID:        userID,
+		SessionID:     familyID,
+		ClientID:      clientID,
+		AuthSessionID: authSessionID,
+		Scopes:        scopes,
+		Audience:      audience,
+		AuthTime:      authTime,
+	}, nil
 }
 
-// Rotate replaces the token with a new token of the same session. If the
-// token was already rotated, Rotate revokes the whole session and returns
-// ErrTokenReused. A token of a session that a logout, an admin, another
-// device or a reuse ended gives ErrTokenRevoked.
+// Rotate replaces the token with a new token of the same family. If the
+// token was already rotated, Rotate revokes the auth session of the token
+// with all its refresh tokens and returns ErrTokenReused. A token that a
+// logout, an admin or a reuse ended gives ErrTokenRevoked.
 func (s *RefreshStore) Rotate(ctx context.Context, token string) (RefreshToken, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -101,17 +109,19 @@ func (s *RefreshStore) Rotate(ctx context.Context, token string) (RefreshToken, 
 
 	now := s.Now()
 	var (
-		id, userID, familyID, deviceName string
-		createdAt, expiresAt             time.Time
-		revokedAt                        *time.Time
-		replacedBy                       *string
+		id                   string
+		rt                   RefreshToken
+		createdAt, expiresAt time.Time
+		revokedAt            *time.Time
+		replacedBy           *string
 	)
 	err = tx.QueryRow(ctx,
-		`SELECT id::text, user_id::text, family_id::text, device_name, created_at,
-		        expires_at, revoked_at, replaced_by::text
+		`SELECT id::text, user_id::text, family_id::text, client_id, auth_session_id::text,
+		        scopes, audience, auth_time, created_at, expires_at, revoked_at, replaced_by::text
 		 FROM refresh_tokens WHERE token_hash = $1 FOR UPDATE`,
 		hashRefreshToken(token)).
-		Scan(&id, &userID, &familyID, &deviceName, &createdAt, &expiresAt, &revokedAt, &replacedBy)
+		Scan(&id, &rt.UserID, &rt.SessionID, &rt.ClientID, &rt.AuthSessionID,
+			&rt.Scopes, &rt.Audience, &rt.AuthTime, &createdAt, &expiresAt, &revokedAt, &replacedBy)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return RefreshToken{}, ErrTokenInvalid
 	}
@@ -123,10 +133,8 @@ func (s *RefreshStore) Rotate(ctx context.Context, token string) (RefreshToken, 
 		if replacedBy == nil {
 			return RefreshToken{}, ErrTokenRevoked
 		}
-		if _, err := tx.Exec(ctx,
-			`UPDATE refresh_tokens SET revoked_at = $2
-			 WHERE family_id = $1 AND revoked_at IS NULL`, familyID, now); err != nil {
-			return RefreshToken{}, fmt.Errorf("revoke family: %w", err)
+		if _, err := tx.Exec(ctx, revokeAuthSessionSQL, rt.AuthSessionID, now); err != nil {
+			return RefreshToken{}, fmt.Errorf("revoke auth session: %w", err)
 		}
 		if err := tx.Commit(ctx); err != nil {
 			return RefreshToken{}, err
@@ -137,32 +145,44 @@ func (s *RefreshStore) Rotate(ctx context.Context, token string) (RefreshToken, 
 		return RefreshToken{}, ErrTokenExpired
 	}
 
-	newToken, newHash, err := newRefreshToken()
+	next, nextHash, err := newRefreshToken()
 	if err != nil {
 		return RefreshToken{}, err
 	}
-	var newID string
+	var nextID string
 	err = tx.QueryRow(ctx,
 		`INSERT INTO refresh_tokens
-		   (id, user_id, family_id, token_hash, device_name, created_at, last_used_at, expires_at)
-		 VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7)
+		   (id, user_id, family_id, token_hash, client_id, auth_session_id, scopes, audience, auth_time,
+		    created_at, last_used_at, expires_at)
+		 VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 		 RETURNING id::text`,
-		userID, familyID, newHash, deviceName, createdAt, now, now.Add(RefreshTokenTTL)).Scan(&newID)
+		rt.UserID, rt.SessionID, nextHash, rt.ClientID, rt.AuthSessionID, rt.Scopes, rt.Audience, rt.AuthTime,
+		createdAt, now, now.Add(RefreshTokenTTL)).Scan(&nextID)
 	if err != nil {
 		return RefreshToken{}, fmt.Errorf("insert rotated token: %w", err)
 	}
 	if _, err := tx.Exec(ctx,
 		`UPDATE refresh_tokens SET revoked_at = $2, replaced_by = $3, last_used_at = $2
-		 WHERE id = $1`, id, now, newID); err != nil {
+		 WHERE id = $1`, id, now, nextID); err != nil {
 		return RefreshToken{}, fmt.Errorf("revoke old token: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return RefreshToken{}, err
 	}
-	return RefreshToken{Token: newToken, UserID: userID, SessionID: familyID}, nil
+	rt.Token = next
+	return rt, nil
 }
 
-// Revoke ends the session of the token (logout). An unknown or already
+// revokeAuthSessionSQL sets revoked_at on the auth session $1 and on all its
+// refresh tokens.
+const revokeAuthSessionSQL = `
+	WITH revoked_session AS (
+		UPDATE auth_sessions SET revoked_at = COALESCE(revoked_at, $2) WHERE id = $1
+	)
+	UPDATE refresh_tokens SET revoked_at = $2
+	WHERE auth_session_id = $1 AND revoked_at IS NULL`
+
+// Revoke ends the token family of the token (logout). An unknown or already
 // revoked token is not an error.
 func (s *RefreshStore) Revoke(ctx context.Context, token string) error {
 	_, err := s.revoke(ctx,
@@ -177,24 +197,19 @@ func (s *RefreshStore) Revoke(ctx context.Context, token string) error {
 	return nil
 }
 
-// RevokeSession ends one session of the user. It returns ErrSessionNotFound
-// if the user has no active session with this ID.
-func (s *RefreshStore) RevokeSession(ctx context.Context, userID, sessionID string) error {
-	revoked, err := s.revoke(ctx,
-		`SELECT id::text FROM users WHERE id::text = $1`, []any{userID},
-		`UPDATE refresh_tokens SET revoked_at = $3
-		 WHERE user_id::text = $1 AND family_id::text = $2 AND revoked_at IS NULL`,
-		userID, sessionID, s.Now())
+// RevokeAuthSession ends the auth session and all its refresh tokens. An
+// unknown auth session is not an error.
+func (s *RefreshStore) RevokeAuthSession(ctx context.Context, authSessionID string) error {
+	_, err := s.revoke(ctx,
+		`SELECT user_id::text FROM auth_sessions WHERE id::text = $1`, []any{authSessionID},
+		revokeAuthSessionSQL, authSessionID, s.Now())
 	if err != nil {
-		return fmt.Errorf("revoke session: %w", err)
-	}
-	if revoked == 0 {
-		return ErrSessionNotFound
+		return fmt.Errorf("revoke auth session: %w", err)
 	}
 	return nil
 }
 
-// RevokeAllForUser ends all sessions of the user.
+// RevokeAllForUser ends all refresh tokens of the user.
 func (s *RefreshStore) RevokeAllForUser(ctx context.Context, userID string) error {
 	_, err := s.revoke(ctx,
 		`SELECT id::text FROM users WHERE id::text = $1`, []any{userID},
@@ -234,29 +249,6 @@ func (s *RefreshStore) revoke(ctx context.Context, userSQL string, userArgs []an
 		return 0, err
 	}
 	return tag.RowsAffected(), tx.Commit(ctx)
-}
-
-// ListSessions returns the active sessions of the user. The session with
-// the ID currentSessionID has Current set.
-func (s *RefreshStore) ListSessions(ctx context.Context, userID, currentSessionID string) ([]Session, error) {
-	rows, err := s.pool.Query(ctx,
-		`SELECT family_id::text, device_name, created_at, last_used_at
-		 FROM refresh_tokens
-		 WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > $2
-		 ORDER BY last_used_at DESC`, userID, s.Now())
-	if err != nil {
-		return nil, fmt.Errorf("list sessions: %w", err)
-	}
-	sessions, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Session, error) {
-		var ses Session
-		err := row.Scan(&ses.ID, &ses.DeviceName, &ses.CreatedAt, &ses.LastUsedAt)
-		ses.Current = ses.ID == currentSessionID
-		return ses, err
-	})
-	if err != nil {
-		return nil, fmt.Errorf("list sessions: %w", err)
-	}
-	return sessions, nil
 }
 
 func newRefreshToken() (token string, hash []byte, err error) {
