@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Recovery codes</title></head>
+<body>
+<main>
+  <h1>Recovery codes</h1>
+  <p>Your account is ready. Keep these codes in a safe place. Each code works one time, if you lose your authenticator. This page shows them only now.</p>
+  <ul>
+    {{range .Codes}}<li><code>{{.}}</code></li>
+    {{end}}
+  </ul>
+  <p>Go back to the app and log in.</p>
+</main>
+</body>
+</html>

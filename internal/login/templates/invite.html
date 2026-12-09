@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Set up your account</title></head>
+<body>
+<main>
+  <h1>Set up your account</h1>
+  <p>{{.Email}}</p>
+  {{if .Error}}<p role="alert">{{.Error}}</p>{{end}}
+  <form method="post" action="/invite">
+    <input type="hidden" name="token" value="{{.Token}}">
+    <p><label>Password <input type="password" name="password" minlength="8" autocomplete="new-password" required autofocus></label></p>
+    <p><button type="submit">Continue</button></p>
+  </form>
+</main>
+</body>
+</html>

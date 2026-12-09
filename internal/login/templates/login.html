@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Log in</title></head>
+<body>
+<main>
+  <h1>Log in</h1>
+  {{if .Error}}<p role="alert">{{.Error}}</p>{{end}}
+  <form method="post" action="/login">
+    <input type="hidden" name="authRequestID" value="{{.AuthRequestID}}">
+    <p><label>Email <input type="email" name="email" value="{{.Email}}" autocomplete="username" required autofocus></label></p>
+    <p><label>Password <input type="password" name="password" autocomplete="current-password" required></label></p>
+    <p><button type="submit">Log in</button></p>
+  </form>
+</main>
+</body>
+</html>

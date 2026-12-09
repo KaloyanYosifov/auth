@@ -115,9 +115,9 @@ func (l *Lockout) reserveFailure(ctx context.Context, userID string) (func(conte
 	}, nil
 }
 
-// checkLocked locks the user row in tx and returns ErrLocked if the user is
+// CheckLockedTx locks the user row in tx and returns ErrLocked if the user is
 // locked now.
-func (l *Lockout) checkLocked(ctx context.Context, tx pgx.Tx, userID string) error {
+func (l *Lockout) CheckLockedTx(ctx context.Context, tx pgx.Tx, userID string) error {
 	var lockedUntil *time.Time
 	err := tx.QueryRow(ctx, `SELECT locked_until FROM users WHERE id = $1 FOR UPDATE`, userID).Scan(&lockedUntil)
 	if err != nil {
@@ -133,6 +133,11 @@ func (l *Lockout) checkLocked(ctx context.Context, tx pgx.Tx, userID string) err
 // locks the user for LockoutDuration and sets the count back to zero.
 func (l *Lockout) RecordFailure(ctx context.Context, userID string) error {
 	return l.recordFailure(ctx, l.pool, userID)
+}
+
+// RecordFailureTx is RecordFailure inside tx.
+func (l *Lockout) RecordFailureTx(ctx context.Context, tx pgx.Tx, userID string) error {
+	return l.recordFailure(ctx, tx, userID)
 }
 
 func (l *Lockout) recordFailure(ctx context.Context, q interface {

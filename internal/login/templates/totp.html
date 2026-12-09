@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Authenticator code</title></head>
+<body>
+<main>
+  <h1>Authenticator code</h1>
+  {{if .Error}}<p role="alert">{{.Error}}</p>{{end}}
+  <form method="post" action="/login/totp">
+    <input type="hidden" name="authRequestID" value="{{.AuthRequestID}}">
+    <p><label>Code <input type="text" name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required autofocus></label></p>
+    <p><button type="submit">Continue</button></p>
+  </form>
+  <p><a href="/login/recovery?authRequestID={{.AuthRequestID}}">Use a recovery code</a></p>
+</main>
+</body>
+</html>

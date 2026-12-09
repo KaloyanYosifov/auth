@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Set up your authenticator</title></head>
+<body>
+<main>
+  <h1>Set up your authenticator</h1>
+  {{if .Error}}<p role="alert">{{.Error}}</p>{{end}}
+  <p>Add this account to your authenticator app with the secret below.</p>
+  <p>Secret: <code id="secret">{{.Secret}}</code></p>
+  {{if .OTPURL}}<p><a href="{{.OTPURL}}">Open in your authenticator app</a></p>
+  <p><code>{{.OTPURL}}</code></p>{{end}}
+  <form method="post" action="/invite/confirm">
+    <input type="hidden" name="token" value="{{.Token}}">
+    {{if .TOTPRequired}}<p><label>Code <input type="text" name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required autofocus></label></p>{{end}}
+    <p><button type="submit">Confirm</button></p>
+  </form>
+</main>
+</body>
+</html>
