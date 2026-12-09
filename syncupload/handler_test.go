@@ -2,8 +2,6 @@ package syncupload_test
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -12,11 +10,11 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/KaloyanYosifov/auth/auth"
+	"github.com/KaloyanYosifov/auth/authverify"
+	"github.com/KaloyanYosifov/auth/authverify/authverifytest"
 	"github.com/KaloyanYosifov/auth/syncupload"
 )
 
@@ -26,29 +24,21 @@ const schemaVersion = 2
 // uploadEnv is the upload route behind RequireUser, as an app mounts it.
 type uploadEnv struct {
 	handler http.Handler
-	tokens  *auth.Tokens
+	issuer  *authverifytest.Issuer
 }
 
 func newUploadEnv(t *testing.T, pool *pgxpool.Pool) *uploadEnv {
 	t.Helper()
-	_, key, err := ed25519.GenerateKey(rand.Reader)
+	issuer := authverifytest.NewIssuer(t)
+	verifier, err := authverify.New(issuer.Config("t-api"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := auth.Config{
-		Issuer:            "https://test.example.com",
-		Audiences:         auth.Audiences{API: "t-api", Sync: "t-sync", MFA: "t-mfa"},
-		TOTPIssuer:        "Test",
-		RefreshCookieName: "t_refresh",
-		CSRFValue:         "test",
-	}
-	tokens := auth.NewTokens(key, cfg.Issuer, cfg.Audiences)
-	h := auth.NewHandlers(auth.Deps{Pool: pool, Tokens: tokens, Config: cfg})
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	return &uploadEnv{
-		handler: h.RequireUser(syncupload.NewUploadHandler(pool, logger, testRegistry(),
+		handler: verifier.RequireUser(syncupload.NewUploadHandler(pool, logger, testRegistry(),
 			syncupload.HandlerConfig{MinSchemaVersion: schemaVersion})),
-		tokens: tokens,
+		issuer: issuer,
 	}
 }
 
@@ -57,11 +47,7 @@ func (e *uploadEnv) post(t *testing.T, userID, body string) *httptest.ResponseRe
 	req := httptest.NewRequest(http.MethodPost, "/api/sync/upload", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	if userID != "" {
-		tok, err := e.tokens.IssueAccessToken(userID, time.Now())
-		if err != nil {
-			t.Fatal(err)
-		}
-		req.Header.Set("Authorization", "Bearer "+tok)
+		req.Header.Set("Authorization", "Bearer "+e.issuer.Token(t, userID, "user@example.com", "t-api"))
 	}
 	rec := httptest.NewRecorder()
 	e.handler.ServeHTTP(rec, req)

@@ -11,17 +11,22 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/KaloyanYosifov/auth/pgtest"
-	"github.com/KaloyanYosifov/auth/sharesdb"
+	"github.com/KaloyanYosifov/auth/syncdb"
 	"github.com/KaloyanYosifov/auth/syncupload"
 )
 
-// migrate runs the go-shares migrations and makes the tables of the test app.
+// migrate runs the sync migrations and makes the tables of the test app.
+// users is minimal because notes and members have a foreign key to it.
 // audit is a side table that a rules hook can write.
 func migrate(ctx context.Context, pool *pgxpool.Pool) error {
-	if err := sharesdb.Migrate(ctx, pool); err != nil {
+	if err := syncdb.Migrate(ctx, pool); err != nil {
 		return err
 	}
 	_, err := pool.Exec(ctx, `
+		CREATE TABLE users (
+		    id    uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+		    email text NOT NULL UNIQUE
+		);
 		CREATE TABLE notes (
 		    id         uuid PRIMARY KEY,
 		    user_id    uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
@@ -111,8 +116,7 @@ func seedUser(t *testing.T, pool *pgxpool.Pool, email string) string {
 	t.Helper()
 	var id string
 	err := pool.QueryRow(context.Background(),
-		`INSERT INTO users (id, email, password_hash, role)
-		 VALUES (gen_random_uuid(), $1, 'x', 'user') RETURNING id::text`, email).Scan(&id)
+		`INSERT INTO users (email) VALUES ($1) RETURNING id::text`, email).Scan(&id)
 	if err != nil {
 		t.Fatal(err)
 	}

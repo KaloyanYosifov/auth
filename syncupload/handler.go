@@ -11,7 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/KaloyanYosifov/auth/auth"
+	"github.com/KaloyanYosifov/auth/authverify"
 )
 
 // HandlerConfig configures the upload handler.
@@ -37,7 +37,7 @@ type rejection struct {
 }
 
 // NewUploadHandler serves POST /api/sync/upload. Wrap it in
-// auth.Handlers.RequireUser, because it reads the user from auth.UserID.
+// authverify.Verifier.RequireUser, because it reads the user from authverify.UserID.
 // The whole batch runs in one transaction. A rejected op does not stop the
 // batch. A server fault rolls back the batch and gives 503, so that the
 // client sends the whole batch again. It panics for a table without a valid
@@ -53,7 +53,7 @@ func NewUploadHandler(pool *pgxpool.Pool, logger *slog.Logger, reg Registry, cfg
 		}
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		userID := auth.UserID(r.Context())
+		userID := authverify.UserID(r.Context())
 		if userID == "" {
 			writeError(w, http.StatusUnauthorized, "unauthorized")
 			return
