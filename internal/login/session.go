@@ -18,6 +18,7 @@ import (
 
 const (
 	sessionCookieName = "auth_session"
+	browserCookieName = "auth_browser"
 	// sessionTTL is the lifetime of an auth-host session after its last use.
 	sessionTTL = 30 * 24 * time.Hour
 )
@@ -70,15 +71,14 @@ func (h *Handler) currentSession(ctx context.Context, r *http.Request) (*session
 
 // createSession inserts a new session for the user in tx.
 func (h *Handler) createSession(ctx context.Context, tx pgx.Tx, userID string) (*session, error) {
-	b := make([]byte, 32)
-	if _, err := rand.Read(b); err != nil {
+	secret, err := randomSecret()
+	if err != nil {
 		return nil, err
 	}
-	secret := base64.RawURLEncoding.EncodeToString(b)
 	now := h.now()
 	s := &session{id: uuid.NewString(), userID: userID, createdAt: now}
 	s.cookie = s.id + "." + secret
-	_, err := tx.Exec(ctx,
+	_, err = tx.Exec(ctx,
 		`INSERT INTO auth_sessions (id, user_id, secret_hash, created_at, last_seen_at, expires_at)
 		 VALUES ($1, $2, $3, $4, $4, $5)`,
 		s.id, userID, hashSecret(secret), now, now.Add(sessionTTL))
@@ -115,6 +115,51 @@ func (h *Handler) setSessionCookie(w http.ResponseWriter, value string) {
 		Secure:   h.cookieSecure,
 		SameSite: http.SameSiteLaxMode,
 	})
+}
+
+// browserCookieName is the name of the cookie that ties auth requests to the
+// browser. The __Host- prefix stops other subdomains from setting it, and
+// needs the Secure flag.
+func (h *Handler) browserCookieName() string {
+	if h.cookieSecure {
+		return "__Host-" + browserCookieName
+	}
+	return browserCookieName
+}
+
+// browserSecret returns the browser cookie value, or "" when there is none.
+func (h *Handler) browserSecret(r *http.Request) string {
+	c, err := r.Cookie(h.browserCookieName())
+	if err != nil {
+		return ""
+	}
+	return c.Value
+}
+
+func (h *Handler) setBrowserCookie(w http.ResponseWriter, secret string) {
+	// Secure comes from COOKIE_SECURE. It is false only for local HTTP development.
+	http.SetCookie(w, &http.Cookie{ // #nosec G124
+		Name:     h.browserCookieName(),
+		Value:    secret,
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   h.cookieSecure,
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+// sameSecret reports whether hash is the SHA-256 of a non-empty secret.
+func sameSecret(hash []byte, secret string) bool {
+	return hash != nil && secret != "" && subtle.ConstantTimeCompare(hash, hashSecret(secret)) == 1
+}
+
+// randomSecret returns 32 random bytes in base64url.
+func randomSecret() (string, error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
 func hashSecret(secret string) []byte {

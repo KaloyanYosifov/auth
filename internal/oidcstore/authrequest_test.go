@@ -242,8 +242,12 @@ func TestCodeOnlyWhenDone(t *testing.T) {
 	sessionID := f.insertAuthSession(t, userID, "secret")
 	req := f.createRequest(t, "money-tracker", []string{"openid"})
 
-	if err := f.store.SaveAuthCode(ctx, req.GetID(), "code-1"); err != nil {
-		t.Fatalf("SaveAuthCode: %v", err)
+	if err := f.store.SaveAuthCode(ctx, req.GetID(), "code-1"); err == nil {
+		t.Fatal("SaveAuthCode passed before the request is done")
+	}
+	hash := sha256.Sum256([]byte("code-1"))
+	if _, err := f.pool.Exec(ctx, `UPDATE auth_requests SET code_hash = $2 WHERE id = $1`, req.GetID(), hash[:]); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := f.store.AuthRequestByCode(ctx, "code-1"); err == nil {
 		t.Fatal("AuthRequestByCode passed before the request is done")
@@ -327,10 +331,37 @@ func TestCodeTokensOnce(t *testing.T) {
 	}
 }
 
+// A done request issues one code. A second call of the op callback gets no
+// new code.
+func TestCodeSavedOnce(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	userID := f.insertUser(t, "a@example.com")
+	sessionID := f.insertAuthSession(t, userID, "secret")
+	req := f.createRequest(t, "money-tracker", []string{"openid"})
+	f.finish(t, req.GetID(), userID, sessionID)
+
+	if err := f.store.SaveAuthCode(ctx, req.GetID(), "code-1"); err != nil {
+		t.Fatalf("first SaveAuthCode: %v", err)
+	}
+	if err := f.store.SaveAuthCode(ctx, req.GetID(), "code-2"); err == nil {
+		t.Fatal("second SaveAuthCode passed")
+	}
+	if _, err := f.store.AuthRequestByCode(ctx, "code-2"); err == nil {
+		t.Error("AuthRequestByCode passed for the second code")
+	}
+	if _, err := f.store.AuthRequestByCode(ctx, "code-1"); err != nil {
+		t.Errorf("AuthRequestByCode of the first code: %v", err)
+	}
+}
+
 func TestCodeStoredAsHash(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
+	userID := f.insertUser(t, "a@example.com")
+	sessionID := f.insertAuthSession(t, userID, "secret")
 	req := f.createRequest(t, "money-tracker", []string{"openid"})
+	f.finish(t, req.GetID(), userID, sessionID)
 	code := "plain-code-value"
 	if err := f.store.SaveAuthCode(ctx, req.GetID(), code); err != nil {
 		t.Fatalf("SaveAuthCode: %v", err)

@@ -136,15 +136,16 @@ func (s *Store) authRequest(ctx context.Context, query string, args ...any) (op.
 	return &r, nil
 }
 
-// SaveAuthCode stores the SHA-256 of the code.
+// SaveAuthCode stores the SHA-256 of the code. A done request gets one code.
 func (s *Store) SaveAuthCode(ctx context.Context, id, code string) error {
-	tag, err := s.pool.Exec(ctx, `UPDATE auth_requests SET code_hash = $2 WHERE id::text = $1`,
+	tag, err := s.pool.Exec(ctx,
+		`UPDATE auth_requests SET code_hash = $2 WHERE id::text = $1 AND done AND code_hash IS NULL`,
 		id, sha256Bytes(code))
 	if err != nil {
 		return fmt.Errorf("save auth code: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
-		return oidc.ErrInvalidRequest().WithDescription("auth request not found")
+		return oidc.ErrInvalidRequest().WithDescription("auth request not found or code already issued")
 	}
 	return nil
 }

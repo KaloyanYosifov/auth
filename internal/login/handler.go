@@ -194,6 +194,7 @@ type loginRequest struct {
 	maxAge        *int64
 	pendingUserID string
 	pendingUntil  *time.Time
+	browserHash   []byte
 }
 
 // loadRequest returns nil when the auth request is unknown, done or expired.
@@ -201,9 +202,10 @@ func (h *Handler) loadRequest(ctx context.Context, id string) (*loginRequest, er
 	var req loginRequest
 	err := h.pool.QueryRow(ctx,
 		`SELECT id::text, redirect_uri, COALESCE(state, ''), COALESCE(prompt, '{}'), max_age,
-		        COALESCE(pending_user_id::text, ''), pending_until
+		        COALESCE(pending_user_id::text, ''), pending_until, browser_hash
 		 FROM auth_requests WHERE id::text = $1 AND NOT done AND expires_at > $2`, id, h.now()).
-		Scan(&req.id, &req.redirectURI, &req.state, &req.prompt, &req.maxAge, &req.pendingUserID, &req.pendingUntil)
+		Scan(&req.id, &req.redirectURI, &req.state, &req.prompt, &req.maxAge, &req.pendingUserID,
+			&req.pendingUntil, &req.browserHash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -213,8 +215,9 @@ func (h *Handler) loadRequest(ctx context.Context, id string) (*loginRequest, er
 	return &req, nil
 }
 
-// requestOrError loads the auth request of the authRequestID parameter. It
-// writes the error page and returns nil when the request is not usable.
+// requestOrError loads the auth request of the authRequestID parameter and
+// binds it to the browser. It writes the error page and returns nil when the
+// request is not usable or belongs to another browser.
 func (h *Handler) requestOrError(w http.ResponseWriter, r *http.Request) *loginRequest {
 	req, err := h.loadRequest(r.Context(), r.FormValue("authRequestID"))
 	if err != nil {
@@ -225,7 +228,61 @@ func (h *Handler) requestOrError(w http.ResponseWriter, r *http.Request) *loginR
 		h.renderError(w, http.StatusBadRequest, msgRequestInvalid)
 		return nil
 	}
+	ok, err := h.bindBrowser(w, r, req)
+	if err != nil {
+		h.renderError(w, http.StatusInternalServerError, msgInternal)
+		return nil
+	}
+	if !ok {
+		h.renderError(w, http.StatusBadRequest, msgRequestInvalid)
+		return nil
+	}
 	return req
+}
+
+// bindBrowser ties the auth request to the browser cookie on its first use.
+// It reports false when the request belongs to another browser.
+func (h *Handler) bindBrowser(w http.ResponseWriter, r *http.Request, req *loginRequest) (bool, error) {
+	secret := h.browserSecret(r)
+	if req.browserHash != nil {
+		return sameSecret(req.browserHash, secret), nil
+	}
+	if secret == "" {
+		var err error
+		if secret, err = randomSecret(); err != nil {
+			return false, err
+		}
+	}
+	tag, err := h.pool.Exec(r.Context(),
+		`UPDATE auth_requests SET browser_hash = $2 WHERE id::text = $1 AND browser_hash IS NULL`,
+		req.id, hashSecret(secret))
+	if err != nil {
+		return false, err
+	}
+	if tag.RowsAffected() == 0 {
+		return false, nil
+	}
+	h.setBrowserCookie(w, secret)
+	return true, nil
+}
+
+// RequireBrowser lets the op callback of an auth request through only from
+// the browser that the request is bound to.
+func (h *Handler) RequireBrowser(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var hash []byte
+		err := h.pool.QueryRow(r.Context(),
+			`SELECT browser_hash FROM auth_requests WHERE id::text = $1`, r.FormValue("id")).Scan(&hash)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			h.renderError(w, http.StatusInternalServerError, msgInternal)
+			return
+		}
+		if !sameSecret(hash, h.browserSecret(r)) {
+			h.renderError(w, http.StatusBadRequest, msgRequestInvalid)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (h *Handler) loginPage(w http.ResponseWriter, r *http.Request) {

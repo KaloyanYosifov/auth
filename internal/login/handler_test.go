@@ -101,6 +101,10 @@ func newEnv(t *testing.T, totpDisabled bool) *env {
 	})
 	mux := http.NewServeMux()
 	e.handler.Register(mux)
+	// The fake op callback answers 200 when RequireBrowser lets it through.
+	mux.Handle("GET /callback", e.handler.RequireBrowser(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("callback"))
+	})))
 	// TLS, so that the cookie jar sends the Secure cookie.
 	e.srv = httptest.NewTLSServer(mux)
 	t.Cleanup(e.srv.Close)
@@ -652,5 +656,46 @@ func TestTOTPDisabled(t *testing.T) {
 	assertCallback(t, e.browser(t).password(id, u.email, testPassword), id)
 	if !e.requestDone(t, id) {
 		t.Error("auth request is not done")
+	}
+}
+
+// An auth request that a victim finishes with the SSO cookie gives no code to
+// the browser that made the request.
+func TestCallbackOnlyFromSameBrowser(t *testing.T) {
+	e := newEnv(t, false)
+	u := e.addUser(t, "a@example.com")
+	victim := e.browser(t)
+	victim.login(u)
+
+	id := e.newRequest(t)
+	assertCallback(t, victim.get("/login?authRequestID="+id), id)
+
+	if r := e.browser(t).get("/callback?id=" + id); r.status != http.StatusBadRequest {
+		t.Errorf("callback from another browser: status = %d, want 400", r.status)
+	}
+	if r := victim.get("/callback?id=" + id); r.status != http.StatusOK || r.body != "callback" {
+		t.Errorf("callback from the same browser: status = %d, body = %q", r.status, r.body)
+	}
+}
+
+// The first browser that opens the login page owns the auth request.
+func TestRequestBoundToFirstBrowser(t *testing.T) {
+	e := newEnv(t, false)
+	u := e.addUser(t, "a@example.com")
+	victim := e.browser(t)
+	victim.login(u)
+
+	id := e.newRequest(t)
+	if r := e.browser(t).get("/login?authRequestID=" + id); r.status != http.StatusOK {
+		t.Fatalf("first browser: status = %d", r.status)
+	}
+	if r := victim.get("/login?authRequestID=" + id); r.status != http.StatusBadRequest {
+		t.Errorf("GET /login from a second browser: status = %d, want 400", r.status)
+	}
+	if r := victim.password(id, u.email, testPassword); r.status != http.StatusBadRequest {
+		t.Errorf("POST /login from a second browser: status = %d, want 400", r.status)
+	}
+	if e.requestDone(t, id) {
+		t.Error("auth request is done")
 	}
 }

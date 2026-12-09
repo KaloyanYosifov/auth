@@ -723,3 +723,44 @@ func TestKeyRotation(t *testing.T) {
 		t.Fatal("token signed before the key change did not pass")
 	}
 }
+
+// An attacker makes an auth request and gets a victim with an SSO session to
+// open its login page. The attacker must not get a code for the victim.
+func TestCallbackNeedsSameBrowser(t *testing.T) {
+	e := newEnv(t)
+	u := e.addUser("victim@example.com")
+	victim := e.browser()
+	_, challenge := pkce()
+	params := authorizeParams{clientID: "money-tracker", redirectURI: mtRedirect,
+		scope: "openid email offline_access", challenge: challenge}
+	victim.login(u, params)
+
+	attacker := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := attacker.Get(e.authorizeURL(params))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	loc, err := url.Parse(resp.Header.Get("Location"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := loc.Query().Get("authRequestID")
+	if id == "" {
+		t.Fatalf("no authRequestID in %s", loc)
+	}
+
+	victim.get(e.issuer + "/login?authRequestID=" + url.QueryEscape(id))
+
+	resp, err = attacker.Get(e.issuer + "/authorize/callback?id=" + url.QueryEscape(id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if code := resp.Header.Get("Location"); strings.Contains(code, "code=") {
+		t.Fatalf("attacker got a code: %s", code)
+	}
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("status = %d, want 400", resp.StatusCode)
+	}
+}

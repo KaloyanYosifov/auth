@@ -104,6 +104,8 @@ func New(cfg *config.Config, pool *pgxpool.Pool, logger *slog.Logger) (*http.Ser
 		_, _ = w.Write([]byte("ok"))
 	})
 	mux.Handle("/authorize", requirePKCE(registry, provider))
+	// Only the browser that finished the login gets the code.
+	mux.Handle("/authorize/callback", loginHandler.RequireBrowser(provider))
 	mux.Handle("/end_session", endSession(provider, cfg.CookieSecure))
 	mux.Handle("/", provider)
 
