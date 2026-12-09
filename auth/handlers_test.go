@@ -21,12 +21,12 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/pquerna/otp/totp"
 
-	"github.com/KaloyanYosifov/go-shares/auth"
-	"github.com/KaloyanYosifov/go-shares/httpx"
-	"github.com/KaloyanYosifov/go-shares/pgtest"
-	"github.com/KaloyanYosifov/go-shares/secretbox"
-	"github.com/KaloyanYosifov/go-shares/sharesdb"
-	"github.com/KaloyanYosifov/go-shares/users"
+	"github.com/KaloyanYosifov/auth/auth"
+	"github.com/KaloyanYosifov/auth/httpx"
+	"github.com/KaloyanYosifov/auth/pgtest"
+	"github.com/KaloyanYosifov/auth/secretbox"
+	"github.com/KaloyanYosifov/auth/sharesdb"
+	"github.com/KaloyanYosifov/auth/users"
 )
 
 // testConfig has the app-specific names of the test app.

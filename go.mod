@@ -1,4 +1,4 @@
-module github.com/KaloyanYosifov/go-shares
+module github.com/KaloyanYosifov/auth
 
 go 1.26.0
 

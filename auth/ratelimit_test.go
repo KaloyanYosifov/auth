@@ -8,9 +8,9 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/KaloyanYosifov/go-shares/auth"
-	"github.com/KaloyanYosifov/go-shares/pgtest"
-	"github.com/KaloyanYosifov/go-shares/sharesdb"
+	"github.com/KaloyanYosifov/auth/auth"
+	"github.com/KaloyanYosifov/auth/pgtest"
+	"github.com/KaloyanYosifov/auth/sharesdb"
 )
 
 func TestIPLimiter(t *testing.T) {

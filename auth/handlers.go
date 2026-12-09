@@ -13,8 +13,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/KaloyanYosifov/go-shares/secretbox"
-	"github.com/KaloyanYosifov/go-shares/users"
+	"github.com/KaloyanYosifov/auth/secretbox"
+	"github.com/KaloyanYosifov/auth/users"
 )
 
 const (

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/KaloyanYosifov/go-shares/auth"
+	"github.com/KaloyanYosifov/auth/auth"
 )
 
 const limitsPassword = "limits test password 42"

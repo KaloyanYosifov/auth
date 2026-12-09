@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/KaloyanYosifov/go-shares/pgtest"
-	"github.com/KaloyanYosifov/go-shares/sharesdb"
+	"github.com/KaloyanYosifov/auth/pgtest"
+	"github.com/KaloyanYosifov/auth/sharesdb"
 )
 
 func TestMigrateCreatesTables(t *testing.T) {

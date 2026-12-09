@@ -16,8 +16,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/KaloyanYosifov/go-shares/auth"
-	"github.com/KaloyanYosifov/go-shares/syncupload"
+	"github.com/KaloyanYosifov/auth/auth"
+	"github.com/KaloyanYosifov/auth/syncupload"
 )
 
 // schemaVersion is the upload schema version of the test app.

@@ -8,7 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/KaloyanYosifov/go-shares/syncupload"
+	"github.com/KaloyanYosifov/auth/syncupload"
 )
 
 // rulesFunc is a Rules with a Check function and no error mapping.

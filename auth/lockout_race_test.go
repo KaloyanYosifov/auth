@@ -11,9 +11,9 @@ import (
 
 	"github.com/pquerna/otp/totp"
 
-	"github.com/KaloyanYosifov/go-shares/auth"
-	"github.com/KaloyanYosifov/go-shares/pgtest"
-	"github.com/KaloyanYosifov/go-shares/sharesdb"
+	"github.com/KaloyanYosifov/auth/auth"
+	"github.com/KaloyanYosifov/auth/pgtest"
+	"github.com/KaloyanYosifov/auth/sharesdb"
 )
 
 // Concurrent wrong passwords must not get more than MaxFailedLogins tries

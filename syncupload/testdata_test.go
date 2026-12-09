@@ -10,9 +10,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/KaloyanYosifov/go-shares/pgtest"
-	"github.com/KaloyanYosifov/go-shares/sharesdb"
-	"github.com/KaloyanYosifov/go-shares/syncupload"
+	"github.com/KaloyanYosifov/auth/pgtest"
+	"github.com/KaloyanYosifov/auth/sharesdb"
+	"github.com/KaloyanYosifov/auth/syncupload"
 )
 
 // migrate runs the go-shares migrations and makes the tables of the test app.

@@ -2,7 +2,7 @@
 
 Shared Go code for money-tracker and todo-grande: auth, user invites, PowerSync upload and secret sealing.
 
-Module path: `github.com/KaloyanYosifov/go-shares`.
+Module path: `github.com/KaloyanYosifov/auth`.
 
 ## Packages
 
