@@ -63,7 +63,7 @@ The endpoint for token revocation is `/revoke`, not `/oauth/revoke`. This is the
 
 ### Client file format
 
-The file at `AUTH_CLIENTS_FILE`. Redirect URIs and post-logout redirect URIs match exactly. This is the production file:
+The file at `AUTH_CLIENTS_FILE`. Redirect URIs and post-logout redirect URIs match exactly. `http://127.0.0.1:18765/callback` is the loopback login of the money-tracker import script (RFC 8252). This is the production file:
 
 ```yaml
 clients:
@@ -72,6 +72,7 @@ clients:
     redirect_uris:
       - https://money.kyosifov.com/auth/callback
       - moneytracker://auth/callback
+      - http://127.0.0.1:18765/callback
     post_logout_redirect_uris:
       - https://money.kyosifov.com/login
       - moneytracker://login

@@ -77,6 +77,7 @@ clients:
     redirect_uris:
       - https://money.kyosifov.com/auth/callback
       - moneytracker://auth/callback
+      - http://127.0.0.1:18765/callback
     post_logout_redirect_uris:
       - https://money.kyosifov.com/login
       - moneytracker://login
