@@ -49,7 +49,7 @@ type Registry struct {
 
 // Load reads the client file at path. getenv gives the values of secret_env.
 func Load(path string, getenv func(string) string) (*Registry, error) {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- path comes from the server config
 	if err != nil {
 		return nil, fmt.Errorf("clients: %w", err)
 	}

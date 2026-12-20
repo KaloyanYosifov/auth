@@ -62,7 +62,7 @@ func Run(ctx context.Context, pool *pgxpool.Pool, now time.Time) (Counts, error)
 			return c, err
 		}
 		*s.n = tag.RowsAffected()
-		metrics.CleanupDeleted.Add(uint64(*s.n), s.table)
+		metrics.CleanupDeleted.Add(uint64(*s.n), s.table) // #nosec G115 -- RowsAffected is never negative
 	}
 	return c, nil
 }

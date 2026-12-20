@@ -34,7 +34,7 @@ const (
 )
 
 const (
-	msgInvalidCredentials = "The email or password is not correct."
+	msgInvalidCredentials = "The email or password is not correct." // #nosec G101 -- user-facing error message
 	msgLocked             = "Too many failed attempts. Try again later."
 	msgSetupIncomplete    = "The setup of this account is not complete. Open your invite link to finish it."
 	msgInvalidCode        = "The code is not correct."
