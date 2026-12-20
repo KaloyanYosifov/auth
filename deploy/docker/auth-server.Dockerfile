@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # Build context: the repository root.
 
-FROM --platform=$BUILDPLATFORM golang:1.26.11 AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.4 AS build
 ARG TARGETOS
 ARG TARGETARCH
 ENV GOWORK=off
