@@ -6,7 +6,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/KaloyanYosifov/go-shares/pgtest"
+	"github.com/KaloyanYosifov/auth/pgtest"
 )
 
 func migrateProbe(ctx context.Context, pool *pgxpool.Pool) error {

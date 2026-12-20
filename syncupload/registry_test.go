@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/KaloyanYosifov/go-shares/syncupload"
+	"github.com/KaloyanYosifov/auth/syncupload"
 )
 
 func TestColumnsOf(t *testing.T) {

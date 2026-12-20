@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sessions</title>{{template "style"}}</head>
+<body>
+<main>
+  <h1>Sessions</h1>
+  <table>
+    <thead><tr><th>Apps</th><th>Device</th><th>Started</th><th>Last used</th><th></th></tr></thead>
+    <tbody>
+    {{range .Sessions}}
+      <tr>
+        <td>{{.Apps}}</td>
+        <td>{{.Device}}</td>
+        <td>{{.Started}}</td>
+        <td>{{.LastUsed}}</td>
+        <td>{{if .Current}}This browser{{else}}<form method="post" action="/account/sessions/end"><input type="hidden" name="session_id" value="{{.ID}}"><button type="submit">End</button></form>{{end}}</td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+  <form method="post" action="/account/sessions/end-others">
+    <p><button type="submit">End all other sessions</button></p>
+  </form>
+</main>
+</body>
+</html>
