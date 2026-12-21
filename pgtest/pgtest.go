@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/moby/moby/api/types/container"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
 )
@@ -88,6 +89,10 @@ func startServer(ctx context.Context, opts Options) error {
 			postgres.WithPassword("postgres"),
 			postgres.BasicWaitStrategies(),
 			testcontainers.WithCmdArgs("-c", "wal_level=logical"),
+			// A tmpfs at the image VOLUME path stops Docker from making an anonymous volume.
+			testcontainers.WithTmpfs(map[string]string{"/var/lib/postgresql/data": "rw"}),
+			// Docker removes the container when it stops for any reason, also when the reaper is gone.
+			testcontainers.WithHostConfigModifier(func(hc *container.HostConfig) { hc.AutoRemove = true }),
 		)
 		if err == nil {
 			break
